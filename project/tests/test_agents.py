@@ -1,9 +1,12 @@
 from pathlib import Path
 import csv
+from configparser import ConfigParser
+from statistics import mean
 from datetime import datetime
 
 from metagym.liftsim.environment.env import LiftSim
 from metagym.liftsim.environment.mansion import mansion_manager
+from metagym.liftsim.environment.animation_scene import capture_scene
 
 ### COMPLETE - ADD LIBRARIES THAT YOU NEED TO RUN YOUR AGENT
 from project.agents.random_agent import RandomAgent
@@ -12,7 +15,7 @@ from project.agents.ppo_agent import PPOAgent       # can put this inside the ca
 from project.agents.dqn.dqn_agent.agent import DQNAgent
 
 
-def test_agents(agent_type, config_filename, num_test_episodes, num_episode_steps, print_elevator_status=True, render=True, *, ppo_checkpoint=None, ppo_train_decisions=60_000, dqn_checkpoint='dqn_elevator.pth'):
+def test_agents(agent_type, config_filename, num_test_episodes, num_episode_steps, print_elevator_status=True, render=True, *, ppo_checkpoint=None, ppo_train_decisions=60_000, dqn_checkpoint='dqn_elevator.pth', dqn_observed_elevators=None, evaluation_seed=None, video_frames=None, frame_stride=5):
     
     # SET CONFIG FILE BASED ON INPUT PARAMETER
 
@@ -39,12 +42,12 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
             print("collective_control")
         case "DQN":
             observation = env.reset()
-            states = DQNAgent.get_state(observation)
+            states = DQNAgent.get_state(observation, dqn_observed_elevators)
             state_dim = len(states[0])
             num_floors = observation.ElevatorStates[0].MaximumFloor
             action_dim = 2 * num_floors + 2
 
-            agent = DQNAgent(state_dim=state_dim, action_dim=action_dim)
+            agent = DQNAgent(state_dim=state_dim, action_dim=action_dim, observed_elevators=dqn_observed_elevators)
 
             checkpoint_path = PROJECT_DIR / "checkpoints" / dqn_checkpoint
             agent.load_checkpoint(checkpoint_path)
@@ -62,9 +65,14 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
     for episode in range(1, num_test_episodes+1):
         
         # initialize environment
+        if evaluation_seed is not None:
+            env.seed(evaluation_seed + episode - 1)
         observation = env.reset()
         if agent_type == "PPO":
             agent.reset()
+        record_episode = video_frames is not None and episode == 1
+        if record_episode:
+            video_frames.append(capture_scene(env._mansion))
         done = False
         step = 0
         
@@ -90,6 +98,8 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
             
             # increment step index
             step += 1
+            if record_episode and step % frame_stride == 0:
+                video_frames.append(capture_scene(env._mansion))
 
             # update metrics per episode from info dictionary
             episode_reward += reward
@@ -160,9 +170,11 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
     env.close()
     
     # save all results to file
-    save_results(all_results, agent_type, config_filename)
-    
-    return
+    results_file = save_results(all_results, agent_type, config_filename)
+    if agent_type == "PPO" and ppo_checkpoint is None and agent.training_episode_rewards:
+        training_plot = PROJECT_DIR / "plots" / f"{results_file.stem}_training_reward.png"
+        plot_ppo_training_reward(agent.training_episode_rewards, training_plot)
+    return all_results
 
 
 def save_results(results, agent_type, config_filename):
@@ -193,5 +205,101 @@ def save_results(results, agent_type, config_filename):
         writer.writerows(results)
 
     print(f"Results saved to: {results_file}")
-    
-    return
+    if agent_type == "PPO":
+        plot_file = PROJECT_DIR / "plots" / results_file.with_suffix(".png").name
+        plot_ppo_results(results, plot_file)
+    return results_file
+
+
+def plot_ppo_training_reward(rewards, plot_file):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+    from matplotlib.ticker import MaxNLocator
+
+    figure = Figure(figsize=(9, 5), layout="constrained")
+    FigureCanvasAgg(figure)
+    axis = figure.subplots()
+    axis.plot(range(1, len(rewards) + 1), rewards, color="#246784", marker=".")
+    axis.set(title="PPO training reward", xlabel="Training episode", ylabel="Total LiftSim reward")
+    axis.xaxis.set_major_locator(MaxNLocator(integer=True))
+    axis.grid(alpha=0.25)
+    figure.savefig(plot_file, dpi=160)
+    print(f"PPO training reward plot saved to: {plot_file}")
+
+
+EVALUATION_METRICS = (
+    ("total_reward", "Total reward"),
+    ("total_waiting_time", "Total waiting time (s)"),
+    ("total_energy_consumed", "Total energy consumed"),
+    ("Environment Stat - GeneratedPersons", "Passengers generated"),
+    ("Environment Stat - DeliveredPersons", "Passengers delivered"),
+    ("total_abandoned_passengers", "Passengers abandoned"),
+)
+
+
+def plot_ppo_results(results, plot_file):
+    for result in results:
+        print(f"PPO episode {result['episode']} ({result['steps']} steps)")
+        for key, label in EVALUATION_METRICS:
+            print(f"  {label} = {result[key]:,.6g}")
+
+    plot_evaluation_metrics(
+        results, [str(result["episode"]) for result in results],
+        "PPO evaluation", "Episode", plot_file,
+    )
+    print(f"PPO plot saved to: {plot_file}")
+
+
+def compare_agents(results_by_agent, config_filename):
+    agents = list(results_by_agent)
+    averages = [
+        {key: mean(row[key] for row in results_by_agent[agent])
+         for key, _ in EVALUATION_METRICS}
+        for agent in agents
+    ]
+
+    print("\nAgent comparison (mean per evaluation episode)")
+    print(f"{'Metric':<24}" + "".join(f"{agent:>16}" for agent in agents))
+    for key, label in EVALUATION_METRICS:
+        print(f"{label:<24}" + "".join(f"{row[key]:>16,.8g}" for row in averages))
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    config_name = Path(config_filename).stem
+    project_dir = Path(__file__).resolve().parent.parent
+    plot_file = project_dir / "plots" / f"agent_comparison_{config_name}_{timestamp}.png"
+
+    config = ConfigParser()
+    config.read(project_dir / "config" / config_filename)
+    building = config["MansionInfo"]
+    traffic = config["PersonGenerator"]
+    traffic_label = traffic["PersonGeneratorType"].title()
+    if traffic["PersonGeneratorType"].upper() == "UNIFORM":
+        traffic_label += f" · ParticleNumber={traffic['ParticleNumber']} · GenerationInterval={traffic['GenerationInterval']} s"
+
+    title = (
+        "Agent comparison · Mean per evaluation episode\n"
+        f"Building · {building['ElevatorNumber']} elevators · {building['NumberOfFloors']} floors · "
+        f"{building['FloorHeight']} m between floors\n"
+        f"Passenger traffic · {traffic_label}"
+    )
+    plot_evaluation_metrics(averages, agents, title, "Agent", plot_file)
+    print(f"Comparison plot saved to: {plot_file}")
+
+
+def plot_evaluation_metrics(results, labels, title, x_label, plot_file):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    figure = Figure(figsize=(11, 6), layout="constrained")
+    FigureCanvasAgg(figure)
+    figure.suptitle(title)
+    for axis, (key, label) in zip(figure.subplots(2, 3).flat, EVALUATION_METRICS):
+        values = [result[key] for result in results]
+        bars = axis.bar(labels, values, color="#246784", width=0.5)
+        if len(labels) <= 10:
+            axis.bar_label(bars, fmt="%.5g", padding=3)
+        axis.margins(y=0.25)
+        axis.set(title=label, xlabel=x_label)
+
+    plot_file.parent.mkdir(parents=True, exist_ok=True)
+    figure.savefig(plot_file, dpi=160)
