@@ -298,6 +298,7 @@ class PPOAgent:
         """Train using shared LiftSim's native reward; no separate metric system."""
         if min(total_decisions, episode_steps) < 1 or min(demo_episodes, imitation_epochs) < 0:
             raise ValueError('Invalid PPO training lengths.')
+        self.training_episode_rewards = []
         import random
         py_state, np_state = random.getstate(), np.random.get_state()
         devices = [self.device.index if self.device.index is not None else torch.cuda.current_device()] if self.device.type == 'cuda' else []
@@ -313,6 +314,7 @@ class PPOAgent:
                 self.env.seed(self.seed)
                 observation = self.env.reset()
                 step = 0
+                episode_reward = 0.0
                 for start in range(0, total_decisions, HORIZON):
                     buffer = []
                     for _ in range(min(HORIZON, total_decisions - start)):
@@ -320,11 +322,14 @@ class PPOAgent:
                         action, logp, value = self._choice(inputs)
                         observation, reward, done, n = self._advance(action, episode_steps - step)
                         step += n
+                        episode_reward += reward
                         done = bool(done or step >= episode_steps)
                         buffer.append((*inputs, action, logp, value, reward, done))
                         if done:
+                            self.training_episode_rewards.append(episode_reward)
                             observation = self.env.reset()
                             step = 0
+                            episode_reward = 0.0
                     end_value = 0. if buffer[-1][-1] else self._choice(self._inputs(observation), greedy=True)[2]
                     self._update(buffer, end_value, optimizer)
         finally:

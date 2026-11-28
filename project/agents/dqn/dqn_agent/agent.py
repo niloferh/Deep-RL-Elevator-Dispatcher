@@ -10,6 +10,10 @@ from .network import DQN
 from .replay_buffer import ReplayBuffer
 
 
+class DQNCheckpointMismatch(ValueError):
+    """The checkpoint dimensions differ from the evaluation environment."""
+
+
 class DQNAgent:
     def __init__(
         self,
@@ -20,12 +24,14 @@ class DQNAgent:
         buffer_capacity=100000,
         batch_size=64,
         target_update_frequency=1000,
-        device=None
+        device=None,
+        observed_elevators=None,
     ):
         """Initialize the DQN agent"""
 
         self.state_dim = state_dim
         self.action_dim = action_dim
+        self.observed_elevators = observed_elevators
 
         self.gamma = gamma
         self.batch_size = batch_size
@@ -70,7 +76,7 @@ class DQNAgent:
         self.learn_steps = 0
 
     @staticmethod
-    def get_state(observation):
+    def get_state(observation, observed_elevators=None):
         """
         Convert a raw MansionState into one numerical state per elevator.
 
@@ -90,9 +96,16 @@ class DQNAgent:
         for elevator_id, elevator in enumerate(elevator_states):
 
             elevator_features = []
+            visible_ids = range(num_elevators)
+            if observed_elevators is not None and observed_elevators < num_elevators:
+                peers = sorted(
+                    (i for i in visible_ids if i != elevator_id),
+                    key=lambda i: (abs(elevator_states[i].Floor - elevator.Floor), i),
+                )
+                visible_ids = sorted([elevator_id, *peers[:observed_elevators - 1]])
 
-            # Features for every elevator in the building
-            for other in elevator_states:
+            for i in visible_ids:
+                other = elevator_states[i]
                 elevator_features.extend([
                     other.Floor / other.MaximumFloor,
                     other.Velocity / other.MaximumSpeed
@@ -110,7 +123,7 @@ class DQNAgent:
             # Identity of the elevator making the decision.
             elevator_features.extend([
                 1.0 if i == elevator_id else 0.0
-                for i in range(num_elevators)
+                for i in visible_ids
             ])
 
             # Outstanding upward requests.
@@ -194,7 +207,7 @@ class DQNAgent:
         expected by LiftSim.step().
         """
 
-        states = self.get_state(observation)
+        states = self.get_state(observation, self.observed_elevators)
 
         action_indices = [
             self.select_action(state, epsilon=0.0)
@@ -313,9 +326,9 @@ class DQNAgent:
 
         # Verify network dimensions match the checkpoint
         if checkpoint["state_dim"] != self.state_dim:
-            raise ValueError("Checkpoint state dimension mismatch.")
+            raise DQNCheckpointMismatch("Checkpoint state dimension mismatch.")
         if checkpoint["action_dim"] != self.action_dim:
-            raise ValueError("Checkpoint action dimension mismatch.")
+            raise DQNCheckpointMismatch("Checkpoint action dimension mismatch.")
 
         self.policy_network.load_state_dict(
             checkpoint["policy_network"]

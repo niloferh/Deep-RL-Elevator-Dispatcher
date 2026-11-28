@@ -6,3 +6,5 @@ mock==3.0.5
 metagym[liftsim]
 torch
 matplotlib
+imageio-ffmpeg
+Pillow>=10.1
