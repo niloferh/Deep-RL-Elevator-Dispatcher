@@ -1,4 +1,5 @@
 import sys
+from argparse import ArgumentParser
 from pathlib import Path
 
 import numpy as np
@@ -15,8 +16,9 @@ from project.agents.dqn.dqn_agent.agent import DQNAgent
 
 # Project paths
 PROJECT_DIR = REPO_ROOT / "project"
+CONFIG_PATH = PROJECT_DIR / "config" / "config_three_elevators.ini"
 CHECKPOINT_DIR = PROJECT_DIR / "checkpoints"
-CHECKPOINT_PATH = CHECKPOINT_DIR / "dqn_elevator.pth"
+CHECKPOINT_PATH = CHECKPOINT_DIR / f"dqn_{CONFIG_PATH.stem}.pth"
 PLOTS_DIR = PROJECT_DIR / "plots"
 
 # Training configuration
@@ -93,6 +95,7 @@ def train():
 
     env = gym.make(
         "liftsim-v0",
+        config_file=CONFIG_PATH,
         disable_env_checker=True
     )
 
@@ -254,4 +257,14 @@ def train():
 
 
 if __name__ == "__main__":
+    parser = ArgumentParser(description="Train DQN for a LiftSim configuration.")
+    parser.add_argument("--config", default=CONFIG_PATH.name,
+                        help="Configuration filename under project/config.")
+    args = parser.parse_args()
+    CONFIG_PATH = PROJECT_DIR / "config" / args.config
+    if not CONFIG_PATH.is_file():
+        parser.error(f"Configuration file not found at {CONFIG_PATH}.")
+    CHECKPOINT_PATH = CHECKPOINT_DIR / f"dqn_{CONFIG_PATH.stem}.pth"
+    if CONFIG_PATH.stem != "config_three_elevators":
+        PLOTS_DIR = PLOTS_DIR / CONFIG_PATH.stem
     train()
