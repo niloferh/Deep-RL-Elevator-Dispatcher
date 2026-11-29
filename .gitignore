@@ -27,4 +27,7 @@ image_buffer/
 # generated results
 project/results/
 project/plots/
+project/videos/
 project/checkpoints/
+dist/
+outputs/

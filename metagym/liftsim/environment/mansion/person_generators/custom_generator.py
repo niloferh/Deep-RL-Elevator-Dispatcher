@@ -14,7 +14,6 @@
 
 import os
 import sys
-import random
 import numpy as np
 from metagym.liftsim.environment.mansion.utils import EPSILON
 from metagym.liftsim.environment.mansion.utils import PersonType
@@ -71,20 +70,20 @@ class CustomGenerator(PersonGeneratorBase):
         self._cur_id = 0
 
     def link_mansion(self, mansion_config):
-        self._config = mansion_config
-        self._last_generate_time = self._config.raw_time
-
-        assert (self._floor_number == self._config.number_of_floors), \
+        assert (self._floor_number == mansion_config.number_of_floors), \
             "The dimension of the data file does not match the floor number, %d and %d"%(
-                self._floor_number, self._config.number_of_floors
+                self._floor_number, mansion_config.number_of_floors
                 ) 
+
+        super().link_mansion(mansion_config)
+        self._cur_time_index = 0
 
     def _weight_generator(self):
         MIN_WEIGHT = 20
         MAX_WEIGHT = 100
-        weight = random.normalvariate(50, 10)
+        weight = self._random.normalvariate(50, 10)
         while weight < MIN_WEIGHT or weight > MAX_WEIGHT:
-            weight = random.normalvariate(50, 10)
+            weight = self._random.normalvariate(50, 10)
         return weight
 
     def _binary_search(self, beg, end, res_time):
@@ -121,11 +120,11 @@ class CustomGenerator(PersonGeneratorBase):
         time_interval = cur_time - self._last_generate_time
         self._check_time_index(int(cur_time))
         tmp_in_lambda = self._in_density[self._cur_time_index] * time_interval
-        flow_in_person = np.random.poisson(tmp_in_lambda, size = tmp_in_lambda.shape)
+        flow_in_person = self._numpy_random.poisson(tmp_in_lambda, size = tmp_in_lambda.shape)
         for i in range(self._floor_number):
             if(flow_in_person[i] > 0):
                 sample_prob = self._out_prob[self._cur_time_index][i] / (1.0e-5 + self._out_prob[self._cur_time_index][i].sum())
-                sample_out_floor = np.random.multinomial(flow_in_person[i], sample_prob)
+                sample_out_floor = self._numpy_random.multinomial(flow_in_person[i], sample_prob)
                 for j in range(len(sample_out_floor)):
                     for _ in range(sample_out_floor[j]):
                         ret_persons.append(PersonType(
