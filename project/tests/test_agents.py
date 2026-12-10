@@ -8,7 +8,8 @@ from metagym.liftsim.environment.mansion import mansion_manager
 ### COMPLETE - ADD LIBRARIES THAT YOU NEED TO RUN YOUR AGENT
 from project.agents.random_agent import RandomAgent
 from project.agents.nearest_car_agent import NearestCarAgent
-from project.agents.ppo_agent import PPOAgent       # can put this inside the case statement
+from project.agents.collective_control_agent import CollectiveControlAgent
+from project.agents.ppo_agent import PPOAgent     
 from project.agents.dqn.dqn_agent.agent import DQNAgent
 
 
@@ -35,8 +36,7 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
         case "nearest_car":
             agent = NearestCarAgent(num_elevators=env._mansion._elevator_number)
         case "collective_control":
-            ### COMPLETE - ADD CODE TO CALL YOUR AGENT WITH THE NECESSASRY INPUT PARAMETERS
-            print("collective_control")
+            agent = CollectiveControlAgent(num_elevators=env._mansion._elevator_number)
         case "DQN":
             observation = env.reset()
             states = DQNAgent.get_state(observation)
@@ -63,8 +63,10 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
         
         # initialize environment
         observation = env.reset()
-        if agent_type == "PPO":
-            agent.reset()
+        
+        # reset the agent
+        agent.reset()
+            
         done = False
         step = 0
         
