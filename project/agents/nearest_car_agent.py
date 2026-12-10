@@ -15,6 +15,13 @@ class NearestCarAgent:
         '''
         
         self.num_elevators = num_elevators
+
+    def reset(self):
+        '''
+        Reset the agent's assignments at the beginning of an episode.
+        '''
+        self.assignments = {}
+
  
     def act(self, observation):
         '''
@@ -191,7 +198,7 @@ def generate_action(observation, assignments, num_elevators):
     """
     Convert elevator assignments into a LiftSim action
     """
-    # initiate default action list of 0's
+    # initiate default action list of [-1, 0] which retains existing dispatch targets
     action = [-1, 0] * (num_elevators)
 
     # set dispatch targets for assigned elevators
@@ -202,10 +209,12 @@ def generate_action(observation, assignments, num_elevators):
         elevator_state = observation.ElevatorStates[elevator]
 
         # do not keep sending action if elevator already at the pickup floor (it will repeatedly reset the elevator open/door close and get stuck)
-        if elevator_state.Floor == call_floor and elevator_state.DoorState > 0:
+        if abs(elevator_state.Floor - call_floor) < 1e-3 and elevator_state.DoorState > 0:
             continue
 
         action[2 * elevator] = call_floor
         action[2 * elevator + 1] = call_direction
 
     return action
+
+
