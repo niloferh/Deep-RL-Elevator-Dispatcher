@@ -1,0 +1,11 @@
+episode,agent,configuration,steps,total_reward,total_waiting_time,total_energy_consumed,total_abandoned_passengers,Environment Stat - DeliveredPersons,Environment Stat - GeneratedPersons,Environment Stat - AbandonedPersons,Environment Stat - EnergyConsumption,Environment Stat - TotalWaitingTime
+1,nearest_car,config_4_elevators_interfloor.ini,7200,-0.855142833343918,5060.5,6981856.666878784,0,302,305,0,6981856.666878838,5060.5
+2,nearest_car,config_4_elevators_interfloor.ini,7200,-0.7980264049861213,4721.5,6517528.099722628,0,277,279,0,6517528.099722665,4721.5
+3,nearest_car,config_4_elevators_interfloor.ini,7200,-0.8728646693699569,5127.5,7202293.387399471,0,275,276,0,7202293.387399481,5127.5
+4,nearest_car,config_4_elevators_interfloor.ini,7200,-0.8560206153783273,4995.5,7129412.307566667,0,284,285,0,7129412.307566656,4995.5
+5,nearest_car,config_4_elevators_interfloor.ini,7200,-0.914099262916801,5501.0,7279985.258336302,0,304,310,0,7279985.258336304,5501.0
+6,nearest_car,config_4_elevators_interfloor.ini,7200,-0.9140872409283287,5426.0,7429744.818566851,0,308,311,0,7429744.8185668085,5426.0
+7,nearest_car,config_4_elevators_interfloor.ini,7200,-0.7344198082111499,4270.0,6148396.164223188,0,260,262,0,6148396.164223163,4270.0
+8,nearest_car,config_4_elevators_interfloor.ini,7200,-0.8716059744141031,5074.5,7283119.488282311,0,295,299,0,7283119.488282308,5074.5
+9,nearest_car,config_4_elevators_interfloor.ini,7200,-0.7512875243932411,4358.5,6308750.487864994,0,258,261,0,6308750.487864946,4358.5
+10,nearest_car,config_4_elevators_interfloor.ini,7200,-0.973741144571768,5720.5,8033822.891435805,0,307,311,0,8033822.891435843,5720.5

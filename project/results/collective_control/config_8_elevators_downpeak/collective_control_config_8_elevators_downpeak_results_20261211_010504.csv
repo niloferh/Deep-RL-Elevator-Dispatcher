@@ -1,0 +1,11 @@
+episode,agent,configuration,steps,total_reward,total_waiting_time,total_energy_consumed,total_abandoned_passengers,Environment Stat - DeliveredPersons,Environment Stat - GeneratedPersons,Environment Stat - AbandonedPersons,Environment Stat - EnergyConsumption,Environment Stat - TotalWaitingTime
+1,collective_control,config_8_elevators_downpeak.ini,7200,-2.9676781585918994,22908.5,13536563.17183868,0,658,659,0,13536563.171838509,22908.5
+2,collective_control,config_8_elevators_downpeak.ini,7200,-2.8884859015747946,22122.0,13525718.031496113,0,650,652,0,13525718.03149613,22122.0
+3,collective_control,config_8_elevators_downpeak.ini,7200,-3.031831011602673,23709.5,13217620.232053842,0,662,664,0,13217620.232053906,23709.5
+4,collective_control,config_8_elevators_downpeak.ini,7200,-3.202777236698672,25269.5,13516544.733973617,0,667,669,0,13516544.733973628,25269.5
+5,collective_control,config_8_elevators_downpeak.ini,7200,-3.319439757846905,26637.0,13114795.15693768,0,701,705,0,13114795.156937784,26637.0
+6,collective_control,config_8_elevators_downpeak.ini,7200,-3.1254291035983317,24354.0,13800582.071967117,0,646,650,0,13800582.07196713,24354.0
+7,collective_control,config_8_elevators_downpeak.ini,7200,-3.1096153372184197,24623.0,12946306.74436808,0,643,645,0,12946306.74436812,24623.0
+8,collective_control,config_8_elevators_downpeak.ini,7200,-3.052892476011236,23486.5,14084849.520225244,0,656,659,0,14084849.520225292,23486.5
+9,collective_control,config_8_elevators_downpeak.ini,7200,-2.7102577272024915,20434.5,13336154.544050178,0,601,603,0,13336154.544050062,20434.5
+10,collective_control,config_8_elevators_downpeak.ini,7200,-3.1250633488002526,24220.0,14061266.976006564,0,678,681,0,14061266.976006517,24220.0
