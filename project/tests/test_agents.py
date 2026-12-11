@@ -16,7 +16,11 @@ from project.agents.ppo_agent import PPOAgent
 from project.agents.dqn.dqn_agent.agent import DQNAgent
 
 
-def test_agents(agent_type, config_filename, num_test_episodes, num_episode_steps, print_elevator_status=True, render=True, *, ppo_checkpoint=None, ppo_train_decisions=60_000, dqn_checkpoint='dqn_elevator.pth', dqn_observed_elevators=None, evaluation_seed=None, video_frames=None, frame_stride=5):
+def test_agents(agent_type, config_filename, num_test_episodes, num_episode_steps,
+                print_elevator_status=True, render=True, *, ppo_checkpoint=None,
+                ppo_train_decisions=60_000, ppo_output_checkpoint=None,
+                dqn_checkpoint='dqn_elevator.pth', dqn_observed_elevators=None,
+                evaluation_seed=None, video_frames=None, frame_stride=5):
     
     # SET CONFIG FILE BASED ON INPUT PARAMETER
 
@@ -55,6 +59,9 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
             agent = PPOAgent(env, checkpoint=ppo_checkpoint)
             if ppo_checkpoint is None:
                 agent.fit(total_decisions=ppo_train_decisions, episode_steps=num_episode_steps)
+                if ppo_output_checkpoint is not None:
+                    agent.save(ppo_output_checkpoint)
+                    print(f"PPO model saved to {ppo_output_checkpoint}", flush=True)
         case _:
             raise ValueError(f"Unknown agent type: {agent_type}")
     
@@ -172,9 +179,15 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
     
     # save all results to file
     results_file = save_results(all_results, agent_type, config_filename)
-    if agent_type == "PPO" and ppo_checkpoint is None and agent.training_episode_rewards:
+    training_rewards = getattr(agent, "training_episode_rewards", [])
+    if training_rewards:
         training_plot = PROJECT_DIR / "plots" / f"{results_file.stem}_training_reward.png"
-        plot_ppo_training_reward(agent.training_episode_rewards, training_plot)
+        training_config = getattr(agent, "training_config", None)
+        plot_training_reward(training_rewards, training_plot, agent_type, training_config)
+    training_losses = getattr(agent, "training_episode_losses", [])
+    if training_losses:
+        loss_plot = PROJECT_DIR / "plots" / f"{results_file.stem}_training_loss.png"
+        plot_training_series(training_losses, loss_plot, agent_type, "loss", "Mean PPO loss")
     return all_results
 
 
@@ -206,13 +219,17 @@ def save_results(results, agent_type, config_filename):
         writer.writerows(results)
 
     print(f"Results saved to: {results_file}")
-    if agent_type == "PPO":
+    if agent_type in ("PPO", "DQN"):
         plot_file = PROJECT_DIR / "plots" / results_file.with_suffix(".png").name
-        plot_ppo_results(results, plot_file)
+        plot_agent_results(results, plot_file, agent_type)
     return results_file
 
 
-def plot_ppo_training_reward(rewards, plot_file):
+def plot_training_reward(rewards, plot_file, agent_type, training_config=None):
+    plot_training_series(rewards, plot_file, agent_type, "reward", "Total LiftSim reward", training_config)
+
+
+def plot_training_series(values, plot_file, agent_type, metric, y_label, training_config=None):
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
     from matplotlib.ticker import MaxNLocator
@@ -220,12 +237,24 @@ def plot_ppo_training_reward(rewards, plot_file):
     figure = Figure(figsize=(9, 5), layout="constrained")
     FigureCanvasAgg(figure)
     axis = figure.subplots()
-    axis.plot(range(1, len(rewards) + 1), rewards, color="#246784", marker=".")
-    axis.set(title="PPO training reward", xlabel="Training episode", ylabel="Total LiftSim reward")
+    episodes = range(1, len(values) + 1)
+    window = 10
+    rolling_average = [
+        mean(values[max(0, episode - window):episode])
+        for episode in episodes
+    ]
+    axis.plot(episodes, values, color="#246784", alpha=0.35, marker=".", label=f"Episode {metric}")
+    axis.plot(episodes, rolling_average, color="#246784", linewidth=2,
+              label=f"{window}-episode rolling average")
+    title = f"{agent_type} training {metric}"
+    if training_config:
+        title += f"\nTrained with {training_config}"
+    axis.set(title=title, xlabel="Training episode", ylabel=y_label)
     axis.xaxis.set_major_locator(MaxNLocator(integer=True))
     axis.grid(alpha=0.25)
+    axis.legend()
     figure.savefig(plot_file, dpi=160)
-    print(f"PPO training reward plot saved to: {plot_file}")
+    print(f"{agent_type} training {metric} plot saved to: {plot_file}")
 
 
 EVALUATION_METRICS = (
@@ -238,17 +267,17 @@ EVALUATION_METRICS = (
 )
 
 
-def plot_ppo_results(results, plot_file):
+def plot_agent_results(results, plot_file, agent_type):
     for result in results:
-        print(f"PPO episode {result['episode']} ({result['steps']} steps)")
+        print(f"{agent_type} episode {result['episode']} ({result['steps']} steps)")
         for key, label in EVALUATION_METRICS:
             print(f"  {label} = {result[key]:,.6g}")
 
     plot_evaluation_metrics(
         results, [str(result["episode"]) for result in results],
-        "PPO evaluation", "Episode", plot_file,
+        f"{agent_type} evaluation", "Episode", plot_file,
     )
-    print(f"PPO plot saved to: {plot_file}")
+    print(f"{agent_type} evaluation plot saved to: {plot_file}")
 
 
 def compare_agents(results_by_agent, config_filename):

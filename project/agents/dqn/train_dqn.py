@@ -18,7 +18,6 @@ from project.agents.dqn.dqn_agent.agent import DQNAgent
 PROJECT_DIR = REPO_ROOT / "project"
 CONFIG_PATH = PROJECT_DIR / "config" / "config_three_elevators.ini"
 CHECKPOINT_DIR = PROJECT_DIR / "checkpoints"
-CHECKPOINT_PATH = CHECKPOINT_DIR / f"dqn_{CONFIG_PATH.stem}.pth"
 PLOTS_DIR = PROJECT_DIR / "plots"
 
 # Training configuration
@@ -57,24 +56,25 @@ def reset_environment(env, seed=None):
         env.seed(seed)
     return env.reset()
 
-def plot_training_results(episode_rewards, episode_losses):
+def plot_training_results(episode_rewards, episode_losses, plots_dir=PLOTS_DIR):
     """Plot and save reward and loss against episode"""
 
-    PLOTS_DIR.mkdir(parents=True, exist_ok=True)
+    plots_dir.mkdir(parents=True, exist_ok=True)
 
     episodes = range(1, len(episode_rewards) + 1)
 
     # Reward vs Episode
     plt.figure(figsize=(10, 5))
     plt.plot(episodes, episode_rewards)
-    plt.xlabel("Episode")
-    plt.ylabel("Total Reward")
-    plt.title("Reward vs Episode")
+    plt.xlabel("Training episode")
+    plt.ylabel("Total LiftSim reward")
+    plt.title("DQN training reward")
     plt.grid(True)
 
-    plt.savefig(PLOTS_DIR / "dqn_reward_vs_episode.png")
-    plt.show()
+    reward_plot = plots_dir / "dqn_standard_masked_reward_vs_episode.png"
+    plt.savefig(reward_plot)
     plt.close()
+    print(f"DQN training reward plot saved to {reward_plot}")
 
     # Loss vs Episode
     plt.figure(figsize=(10, 5))
@@ -84,18 +84,27 @@ def plot_training_results(episode_rewards, episode_losses):
     plt.title("Loss vs Episode")
     plt.grid(True)
 
-    plt.savefig(PLOTS_DIR / "dqn_loss_vs_episode.png")
-    plt.show()
+    plt.savefig(plots_dir / "dqn_standard_masked_loss_vs_episode.png")
     plt.close()
 
 
-def train():
+def train(config_path=CONFIG_PATH, num_episodes=NUM_EPISODES, *, checkpoint_path=None, plots_dir=None):
+    """Train DQN for one LiftSim configuration and save its checkpoint and plots."""
+    config_path = Path(config_path)
+    if num_episodes < 1:
+        raise ValueError("DQN training requires at least one episode.")
+    if checkpoint_path is None:
+        checkpoint_path = CHECKPOINT_DIR / f"dqn_{config_path.stem}_standard_masked.pth"
+    if plots_dir is None:
+        plots_dir = PLOTS_DIR if config_path.stem == CONFIG_PATH.stem else PLOTS_DIR / config_path.stem
+
+    torch.manual_seed(SEED)
 
     # Initialize environment
 
     env = gym.make(
         "liftsim-v0",
-        config_file=CONFIG_PATH,
+        config_file=config_path,
         disable_env_checker=True
     )
 
@@ -123,7 +132,9 @@ def train():
         gamma=GAMMA,
         buffer_capacity=BUFFER_CAPACITY,
         batch_size=BATCH_SIZE,
-        target_update_frequency=TARGET_UPDATE_FREQUENCY
+        target_update_frequency=TARGET_UPDATE_FREQUENCY,
+        masked_dispatch=True,
+        seed=SEED,
     )
 
     print("Using device:", agent.device)
@@ -134,7 +145,7 @@ def train():
     episode_rewards = []
     episode_losses = []
 
-    for episode in range(NUM_EPISODES):
+    for episode in range(num_episodes):
 
         # Reset environment at the beginning of each episode
         observation = reset_environment(env, seed=SEED + episode)
@@ -150,10 +161,7 @@ def train():
             epsilon = get_epsilon(total_steps)
 
             # Select one discrete action per elevator
-            action_indices = [
-                agent.select_action(state, epsilon)
-                for state in states
-            ]
+            action_indices = agent.select_dispatches(observation, states, epsilon)
 
             # Convert discrete actions into LiftSim commands
             commands = agent.actions_to_commands(action_indices, observation)
@@ -170,6 +178,7 @@ def train():
                 next_observation, reward, terminated, truncated, info = result
 
             next_states = agent.get_state(next_observation)
+            next_masks = agent.dispatch_masks(next_observation)
 
             # Define the end of episode
             done = (
@@ -186,7 +195,8 @@ def train():
                     action=action_indices[i],
                     reward=reward,
                     next_state=next_states[i],
-                    done=done
+                    done=done,
+                    next_mask=next_masks[i],
                 )
 
             # Learn once per simulation step after warm-up
@@ -222,7 +232,7 @@ def train():
         recent_average_loss = np.mean(episode_losses[-10:])
 
         print(
-            f"Episode {episode + 1}/{NUM_EPISODES} | "
+            f"Episode {episode + 1}/{num_episodes} | "
             f"Steps: {total_steps} | "
             f"Epsilon: {epsilon:.3f} | "
             f"Average Reward: {average_reward:.5f} | "
@@ -232,7 +242,7 @@ def train():
 
     # Save trained model
 
-    CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
 
     torch.save(
         {
@@ -240,16 +250,19 @@ def train():
             "target_network": agent.target_network.state_dict(),
             "optimizer": agent.optimizer.state_dict(),
             "state_dim": state_dim,
-            "action_dim": action_dim
+            "action_dim": action_dim,
+            "masked_dispatch": agent.masked_dispatch,
+            "training_episode_rewards": [float(reward) for reward in episode_rewards],
+            "training_config": config_path.name,
         },
-        CHECKPOINT_PATH
+        checkpoint_path
     )
 
     # Plot training results
-    plot_training_results(episode_rewards, episode_losses)
+    plot_training_results(episode_rewards, episode_losses, plots_dir)
 
     print("\nTraining completed.")
-    print("Model saved to:", CHECKPOINT_PATH)
+    print("Model saved to:", checkpoint_path)
 
     env.close()
 
@@ -260,11 +273,12 @@ if __name__ == "__main__":
     parser = ArgumentParser(description="Train DQN for a LiftSim configuration.")
     parser.add_argument("--config", default=CONFIG_PATH.name,
                         help="Configuration filename under project/config.")
+    parser.add_argument("--episodes", type=int, default=NUM_EPISODES,
+                        help="Number of training episodes.")
     args = parser.parse_args()
-    CONFIG_PATH = PROJECT_DIR / "config" / args.config
-    if not CONFIG_PATH.is_file():
-        parser.error(f"Configuration file not found at {CONFIG_PATH}.")
-    CHECKPOINT_PATH = CHECKPOINT_DIR / f"dqn_{CONFIG_PATH.stem}.pth"
-    if CONFIG_PATH.stem != "config_three_elevators":
-        PLOTS_DIR = PLOTS_DIR / CONFIG_PATH.stem
-    train()
+    if args.episodes < 1:
+        parser.error("--episodes must be positive.")
+    config_path = PROJECT_DIR / "config" / args.config
+    if not config_path.is_file():
+        parser.error(f"Configuration file not found at {config_path}.")
+    train(config_path, args.episodes)
