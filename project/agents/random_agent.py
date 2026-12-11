@@ -22,6 +22,13 @@ class RandomAgent:
         self.random_num = random.Random(seed)   # Use a local random generator for reproducibility
         self.assignments = {}                   # dictionary to keep track of elevator assignments to calls, required for consistent dispatches
 
+    def reset(self):
+        '''
+        Reset the agent's assignments at the beginning of an episode.
+        '''
+        self.assignments = {}
+
+
     def act(self, observation):
         '''
         Given an obervation:
@@ -128,7 +135,7 @@ def generate_action(observation, assignments, numElevators):
     """
     Convert elevator assignments into a LiftSim action
     """
-    # initiate default action list of 0's
+     # initiate default action list of [-1, 0] which retains existing dispatch targets
     action = [-1, 0] * (numElevators)
 
     # for each elevator
@@ -138,7 +145,7 @@ def generate_action(observation, assignments, numElevators):
         assigned_calls = []
         
         # get state information for the elevator
-        elevator_info = observation.ElevatorStates[elevator]
+        elevator_state = observation.ElevatorStates[elevator]
 
 
         # The problem could be the transition between these states:
@@ -153,7 +160,7 @@ def generate_action(observation, assignments, numElevators):
         # allow the elevator to finish serving onboard passengers before taking new assignment
         # allow the elevator to close/open doors before sending new assignment 
         # i.e. DO NOT send new action if there are still dropoffs to make OR the elevator doors are in transition state 
-        if elevator_info.ReservedTargetFloors or elevator_info.DoorState > 0:
+        if elevator_state.ReservedTargetFloors or elevator_state.DoorState > 0:
             continue
         
         # for each item in assignments dict
