@@ -1,4 +1,5 @@
 from argparse import ArgumentParser
+from copy import copy
 from pathlib import Path
 from tempfile import mkdtemp
 
@@ -76,11 +77,11 @@ def main():
     mode.add_argument("--ppo", dest="agent", action="store_const", const="PPO", help="Evaluate PPO only.")
     mode.add_argument("--dqn", dest="agent", action="store_const", const="DQN", help="Evaluate DQN only.")
     mode.add_argument("--all", action="store_true",
-                      help="Compare all agents. Uppeak and Downpeak reuse Interfloor checkpoints.")
+                      help="Compare all agents on Interfloor, Uppeak, and Downpeak. "
+                           "Train on Interfloor and reuse those checkpoints for both peak patterns.")
     parser.add_argument("--traffic", choices=TRAFFIC_CONFIGS,
-                        help="Use Interfloor, Uppeak, or Downpeak traffic (4, 6, 8 elevators). "
-                             "Uniform traffic uses 3, 5, or 8 elevators. "
-                             "Defaults to Interfloor with --all and uniform otherwise.")
+                        help="Run a single traffic pattern. Interfloor, Uppeak, and Downpeak use "
+                             "4, 6, or 8 elevators. Uniform uses 3, 5, or 8 and is the default without --all.")
     parser.add_argument("--elevators", type=int,
                         help="Select one building size for the chosen traffic pattern.")
     parser.add_argument("--ppo-checkpoint", type=Path, help="Use saved PPO weights for evaluation.")
@@ -90,6 +91,7 @@ def main():
     parser.add_argument("--ppo-train-decisions", type=int,
                         help=f"Use a decision budget for a standalone PPO run instead of {TRAINING_EPISODES} episodes.")
     args = parser.parse_args()
+    all_traffic_patterns = args.all and args.traffic is None
     args.traffic = args.traffic or ("interfloor" if args.all else "uniform")
     peak_traffic = args.traffic in PEAK_TRAFFIC
     if args.interfloor_run is not None and not peak_traffic:
@@ -143,6 +145,25 @@ def main():
         checkpoint_dir = PROJECT_DIR / "checkpoints"
         checkpoint_dir.mkdir(parents=True, exist_ok=True)
         training_run = Path(mkdtemp(prefix=f"{args.traffic}-", dir=checkpoint_dir))
+    evaluate_traffic(args, counts, training_run=training_run, source_run=source_run,
+                     checkpoints_by_count=checkpoints_by_count)
+
+    if all_traffic_patterns:
+        required_agents = ["DQN"] if args.ppo_checkpoint is not None else ["DQN", "PPO"]
+        try:
+            source_run, checkpoints_by_count = find_interfloor_run(counts, required_agents, training_run)
+        except FileNotFoundError as error:
+            parser.error(str(error))
+        print(f"Reusing Interfloor checkpoints from {source_run} for Uppeak and Downpeak", flush=True)
+        for pattern in PEAK_TRAFFIC:
+            peak_args = copy(args)
+            peak_args.traffic = pattern
+            evaluate_traffic(peak_args, counts, source_run=source_run,
+                             checkpoints_by_count=checkpoints_by_count)
+
+
+def evaluate_traffic(args, counts, *, checkpoints_by_count, training_run=None, source_run=None):
+    configs = TRAFFIC_CONFIGS[args.traffic]
     results_by_count = {}
     for count in counts:
         print(f"\nEvaluating the {count}-elevator building with {args.traffic} traffic", flush=True)
