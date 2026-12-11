@@ -8,6 +8,7 @@ from metagym.liftsim.environment.animation_scene import LiftSimScene
 POLICY_LABELS = {
     "random": "Random",
     "nearest_car": "Nearest Car",
+    "collective_control": "Collective Control",
     "DQN": "DQN",
     "PPO": "PPO",
 }

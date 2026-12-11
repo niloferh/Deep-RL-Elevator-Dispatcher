@@ -10,6 +10,9 @@ from .network import DQN
 from .replay_buffer import ReplayBuffer
 
 
+EMPTY_LOAD_TOLERANCE = 1e-9
+
+
 class DQNCheckpointMismatch(ValueError):
     """The checkpoint dimensions differ from the evaluation environment."""
 
@@ -226,9 +229,11 @@ class DQNAgent:
         calls = active_calls - occupied
         masks = np.zeros((len(cars), self.action_dim), dtype=bool)
         for index, car in enumerate(cars):
+            # Boarding and unloading can leave a tiny positive load on an empty car.
             idle = (car.CurrentDispatchTarget <= 0 and not car.ReservedTargetFloors
                     and abs(car.Velocity) < 0.04 and car.DoorState < 0.03
-                    and not car.DoorIsOpening and not car.DoorIsClosing and car.LoadWeight <= 0)
+                    and not car.DoorIsOpening and not car.DoorIsClosing
+                    and car.LoadWeight <= EMPTY_LOAD_TOLERANCE)
             if idle:
                 for floor, direction in calls:
                     masks[index, floor - 1 + (floors if direction == -1 else 0)] = True

@@ -265,7 +265,7 @@ class PPOAgent:
         advantages = self._tensor(adv)
         targets = oldvalue + advantages
         normalized = (advantages - advantages.mean()) / (advantages.std(unbiased=False) + 1e-8)
-        loss_sums = torch.zeros_like(oldlp)
+        value_error_sums = torch.zeros_like(oldlp)
         loss_counts = torch.zeros_like(oldlp)
         self.model.train()
         for _ in range(PPO_EPOCHS):
@@ -278,10 +278,10 @@ class PPOAgent:
                     ratio * normalized[ix],
                     ratio.clamp(1 - CLIP_EPS, 1 + CLIP_EPS) * normalized[ix],
                 )
-                value_error = (v - targets[ix]).square()
+                squared_value_error = (v - targets[ix]).square()
                 entropy = dist.entropy()
                 loss = (
-                    -policy_objective.mean() + VALUE_COEF * (.5 * value_error.mean())
+                    -policy_objective.mean() + VALUE_COEF * (.5 * squared_value_error.mean())
                     - ENTROPY_COEF * entropy.mean()
                 )
                 optimizer.zero_grad(set_to_none=True)
@@ -289,10 +289,7 @@ class PPOAgent:
                 nn.utils.clip_grad_norm_(self.model.parameters(), .5)
                 optimizer.step()
                 with torch.no_grad():
-                    sample_loss = (
-                        -policy_objective + .5 * VALUE_COEF * value_error - ENTROPY_COEF * entropy
-                    )
-                    loss_sums[ix] += sample_loss
+                    value_error_sums[ix] += squared_value_error
                     loss_counts[ix] += 1
                 if (oldlp[ix] - newlp.detach()).mean().item() > TARGET_KL:
                     stop = True
@@ -300,7 +297,7 @@ class PPOAgent:
             if stop:
                 break
         self.model.eval()
-        return loss_sums.cpu().numpy(), loss_counts.cpu().numpy()
+        return value_error_sums.cpu().numpy(), loss_counts.cpu().numpy()
 
     def _imitate(self, optimizer, demo_episodes, imitation_epochs, episode_steps):
         examples = []
@@ -335,9 +332,16 @@ class PPOAgent:
                 optimizer.step()
         self.model.eval()
 
-    def fit(self, total_decisions=60_000, episode_steps=3000, demo_episodes=24,
-            imitation_epochs=16):
-        """Train using shared LiftSim's native reward; no separate metric system."""
+    def fit(self, total_decisions=None, episode_steps=3000, demo_episodes=24,
+            imitation_epochs=16, *, total_episodes=None):
+        """Train using LiftSim's reward with a decision or episode budget."""
+        if total_episodes is not None:
+            if total_episodes < 1 or total_decisions is not None:
+                raise ValueError('Specify a positive PPO episode budget on its own.')
+            decisions_per_episode = (episode_steps + self.ticks_per_action - 1) // self.ticks_per_action
+            total_decisions = total_episodes * decisions_per_episode
+        elif total_decisions is None:
+            total_decisions = 60_000
         if min(total_decisions, episode_steps) < 1 or min(demo_episodes, imitation_epochs) < 0:
             raise ValueError('Invalid PPO training lengths.')
         self.training_episode_rewards = []
@@ -372,6 +376,8 @@ class PPOAgent:
                         buffer.append((*inputs, action, logp, value, reward, done))
                         if done:
                             self.training_episode_rewards.append(episode_reward)
+                            if len(self.training_episode_rewards) == total_episodes:
+                                break
                             observation = self.env.reset()
                             step = 0
                             episode_reward = 0.0
@@ -388,6 +394,8 @@ class PPOAgent:
                             self.training_episode_losses.append(average_loss)
                             episode_loss_sum = 0.0
                             episode_loss_count = 0
+                    if len(self.training_episode_rewards) == total_episodes:
+                        break
         finally:
             random.setstate(py_state)
             np.random.set_state(np_state)

@@ -14,13 +14,14 @@ from project.agents.nearest_car_agent import NearestCarAgent
 from project.agents.collective_control_agent import CollectiveControlAgent
 from project.agents.ppo_agent import PPOAgent
 from project.agents.dqn.dqn_agent.agent import DQNAgent
+from project.simulation_video import POLICY_LABELS
 
 
 def test_agents(agent_type, config_filename, num_test_episodes, num_episode_steps,
                 print_elevator_status=True, render=True, *, ppo_checkpoint=None,
-                ppo_train_decisions=60_000, ppo_output_checkpoint=None,
+                ppo_train_decisions=60_000, ppo_train_episodes=None, ppo_output_checkpoint=None,
                 dqn_checkpoint='dqn_elevator.pth', dqn_observed_elevators=None,
-                evaluation_seed=None, video_frames=None, frame_stride=5):
+                evaluation_seed=None, video_frames=None, frame_stride=5, include_training_plots=True):
     
     # SET CONFIG FILE BASED ON INPUT PARAMETER
 
@@ -58,7 +59,10 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
         case "PPO":
             agent = PPOAgent(env, checkpoint=ppo_checkpoint)
             if ppo_checkpoint is None:
-                agent.fit(total_decisions=ppo_train_decisions, episode_steps=num_episode_steps)
+                if ppo_train_episodes is None:
+                    agent.fit(total_decisions=ppo_train_decisions, episode_steps=num_episode_steps)
+                else:
+                    agent.fit(total_episodes=ppo_train_episodes, episode_steps=num_episode_steps, demo_episodes=0)
                 if ppo_output_checkpoint is not None:
                     agent.save(ppo_output_checkpoint)
                     print(f"PPO model saved to {ppo_output_checkpoint}", flush=True)
@@ -179,15 +183,16 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
     
     # save all results to file
     results_file = save_results(all_results, agent_type, config_filename)
-    training_rewards = getattr(agent, "training_episode_rewards", [])
-    if training_rewards:
-        training_plot = PROJECT_DIR / "plots" / f"{results_file.stem}_training_reward.png"
-        training_config = getattr(agent, "training_config", None)
-        plot_training_reward(training_rewards, training_plot, agent_type, training_config)
-    training_losses = getattr(agent, "training_episode_losses", [])
-    if training_losses:
-        loss_plot = PROJECT_DIR / "plots" / f"{results_file.stem}_training_loss.png"
-        plot_training_series(training_losses, loss_plot, agent_type, "loss", "Mean PPO loss")
+    if include_training_plots:
+        training_rewards = getattr(agent, "training_episode_rewards", [])
+        if training_rewards:
+            training_plot = PROJECT_DIR / "plots" / f"{results_file.stem}_training_reward.png"
+            training_config = getattr(agent, "training_config", None)
+            plot_training_reward(training_rewards, training_plot, agent_type, training_config)
+        training_losses = getattr(agent, "training_episode_losses", [])
+        if training_losses:
+            loss_plot = PROJECT_DIR / "plots" / f"{results_file.stem}_training_loss.png"
+            plot_training_series(training_losses, loss_plot, agent_type, "loss", "Mean squared value error")
     return all_results
 
 
@@ -282,6 +287,8 @@ def plot_agent_results(results, plot_file, agent_type):
 
 def compare_agents(results_by_agent, config_filename):
     agents = list(results_by_agent)
+    agent_labels = [POLICY_LABELS.get(agent, agent) for agent in agents]
+    column_width = max(16, max(map(len, agent_labels), default=0) + 2)
     averages = [
         {key: mean(row[key] for row in results_by_agent[agent])
          for key, _ in EVALUATION_METRICS}
@@ -289,9 +296,9 @@ def compare_agents(results_by_agent, config_filename):
     ]
 
     print("\nAgent comparison (mean per evaluation episode)")
-    print(f"{'Metric':<24}" + "".join(f"{agent:>16}" for agent in agents))
+    print(f"{'Metric':<24}" + "".join(f"{label:>{column_width}}" for label in agent_labels))
     for key, label in EVALUATION_METRICS:
-        print(f"{label:<24}" + "".join(f"{row[key]:>16,.8g}" for row in averages))
+        print(f"{label:<24}" + "".join(f"{row[key]:>{column_width},.8g}" for row in averages))
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     config_name = Path(config_filename).stem
@@ -312,8 +319,39 @@ def compare_agents(results_by_agent, config_filename):
         f"{building['FloorHeight']} m between floors\n"
         f"Passenger traffic · {traffic_label}"
     )
-    plot_evaluation_metrics(averages, agents, title, "Agent", plot_file)
+    plot_labels = [label.replace(" ", "\n") for label in agent_labels]
+    plot_evaluation_metrics(averages, plot_labels, title, "Agent", plot_file)
     print(f"Comparison plot saved to: {plot_file}")
+
+
+def plot_fleet_comparison(results_by_count, traffic, plot_file):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    counts = sorted(results_by_count)
+    agents = list(dict.fromkeys(agent for count in counts for agent in results_by_count[count]))
+    markers = ("o", "s", "^", "D", "v")
+
+    figure = Figure(figsize=(13, 4.8), layout="constrained")
+    FigureCanvasAgg(figure)
+    figure.suptitle(f"{traffic.title()} traffic · Mean totals per evaluation episode")
+    axes = figure.subplots(1, 3)
+    for axis, (key, label) in zip(axes, EVALUATION_METRICS[:3]):
+        for index, agent in enumerate(agents):
+            values = []
+            for count in counts:
+                episodes = results_by_count[count].get(agent, [])
+                values.append(mean(row[key] for row in episodes) if episodes else float("nan"))
+            axis.plot(counts, values, marker=markers[index % len(markers)], linewidth=1.8,
+                      label=POLICY_LABELS.get(agent, agent))
+        axis.set(title=label, xlabel="Number of elevators", xticks=counts)
+        axis.grid(axis="y", alpha=0.25)
+
+    handles, labels = axes[0].get_legend_handles_labels()
+    figure.legend(handles, labels, loc="outside lower center", ncols=len(agents), frameon=False)
+    plot_file.parent.mkdir(parents=True, exist_ok=True)
+    figure.savefig(plot_file, dpi=160)
+    print(f"Fleet comparison plot saved to {plot_file}")
 
 
 def plot_evaluation_metrics(results, labels, title, x_label, plot_file):

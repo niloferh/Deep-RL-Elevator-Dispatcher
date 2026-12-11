@@ -88,11 +88,12 @@ def plot_training_results(episode_rewards, episode_losses, plots_dir=PLOTS_DIR):
     plt.close()
 
 
-def train(config_path=CONFIG_PATH, num_episodes=NUM_EPISODES, *, checkpoint_path=None, plots_dir=None):
+def train(config_path=CONFIG_PATH, num_episodes=NUM_EPISODES, *,
+          episode_steps=MAX_STEPS_PER_EPISODE, checkpoint_path=None, plots_dir=None):
     """Train DQN for one LiftSim configuration and save its checkpoint and plots."""
     config_path = Path(config_path)
-    if num_episodes < 1:
-        raise ValueError("DQN training requires at least one episode.")
+    if min(num_episodes, episode_steps) < 1:
+        raise ValueError("DQN training requires positive episode and step counts.")
     if checkpoint_path is None:
         checkpoint_path = CHECKPOINT_DIR / f"dqn_{config_path.stem}_standard_masked.pth"
     if plots_dir is None:
@@ -155,7 +156,7 @@ def train(config_path=CONFIG_PATH, num_episodes=NUM_EPISODES, *, checkpoint_path
         episode_reward = 0.0
         current_episode_losses = []
 
-        for step in range(MAX_STEPS_PER_EPISODE):
+        for step in range(episode_steps):
 
             # Calculate exploration rate.
             epsilon = get_epsilon(total_steps)
@@ -184,7 +185,7 @@ def train(config_path=CONFIG_PATH, num_episodes=NUM_EPISODES, *, checkpoint_path
             done = (
                 terminated
                 or truncated
-                or step == MAX_STEPS_PER_EPISODE - 1
+                or step == episode_steps - 1
             )
 
             # Store one transition per elevator

@@ -29,7 +29,7 @@ from project.agents.ppo_agent import PPOAgent
 
 # env is the existing LiftSim instance from the shared framework.
 agent = PPOAgent(env)
-agent.fit(total_decisions=60_000, episode_steps=3000)
+agent.fit(total_episodes=24, episode_steps=7200, demo_episodes=0)
 
 observation = env.reset()
 agent.reset()
