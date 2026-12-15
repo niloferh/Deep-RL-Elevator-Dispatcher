@@ -25,7 +25,7 @@ render_animation = True
 #test_agents("random", "config_4_elevators_uppeak.ini", num_test_episodes, num_episode_steps, print_elevator_status, render_animation)
 
 # NEAREST CAR
-test_agents("nearest_car", "config_4_elevators_uppeak.ini", num_test_episodes, num_episode_steps, print_elevator_status, render_animation)
+# test_agents("nearest_car", "config_4_elevators_uppeak.ini", num_test_episodes, num_episode_steps, print_elevator_status, render_animation)
 
 # COLLECTIVE
 #test_agents("collective_control", "config_4_elevators_uppeak.ini", num_test_episodes, num_episode_steps, print_elevator_status, render_animation)
