@@ -4,9 +4,10 @@ import numpy as np
 
 
 # configuration
-directory = r"C:\Users\khale\Desktop\ECE1508 Project\MetaGym\project\passenger_flows"
+directory = r"C:\Users\khale\Desktop\ECE1508 Project\MetaGym\project\passenger_flows\.npy Files"
 
 inputFile = os.path.join(directory, "mansion_flow.npy")
+
 
 numFloors = 10
 numIntervals = 288
