@@ -1,62 +1,47 @@
+###
+### PURPOSE: Generate passenger-flow data for uppeak, downpeak, interfloor, and mixed traffic patterns.
+###
 
 import os
 import numpy as np
 
-
-# configuration
+# SETUP
+# location to store flows
 directory = r"C:\Users\khale\Desktop\ECE1508 Project\MetaGym\project\passenger_flows\.npy Files"
 
+# input file path for the original passenger flow data - mansion_flow.npy
 inputFile = os.path.join(directory, "mansion_flow.npy")
 
-
+# define constants for passenger flow generation
 numFloors = 10
-numIntervals = 288
-intervalDuration = 300  # seconds
+numIntervals = 288      # 288, 5-minute intervals in 24-hours
+intervalDuration = 300  # seconds = 5 mins
 
-# expected arrivals per 5-minute interval
-upPeakArrivals = np.array([
-    29, 38, 50, 63, 76, 91,
-    105, 120, 81, 52, 35, 28
-], dtype=float)
+# expected arrivals per 5-minute interval - from literature (Barney's Elevator Traffic Handbook)
+uppeakArrivals = np.array([29, 38, 50, 63, 76, 91, 105, 120, 81, 52, 35, 28], dtype=float)
 
-downPeakArrivals = np.array([
-    22, 47, 180, 115, 71, 46,
-    33, 26, 24, 24, 23, 25
-], dtype=float)
+downpeakArrivals = np.array([22, 47, 180, 115, 71, 46, 33, 26, 24, 24, 23, 25], dtype=float)
 
-interfloorUpArrivals = np.array([
-    10, 6, 10, 10, 11, 14,
-    13, 10, 17, 14, 12, 16
-], dtype=float)
+interfloorUpArrivals = np.array([10, 6, 10, 10, 11, 14, 13, 10, 17, 14, 12, 16], dtype=float)
 
-interfloorDownArrivals = np.array([
-    6, 8, 6, 6, 14, 10,
-    13, 13, 15, 18, 20, 16
-], dtype=float)
+interfloorDownArrivals = np.array([6, 8, 6, 6, 14, 10,13, 13, 15, 18, 20, 16], dtype=float)
 
 
-# load original passenger flow file
+# load original passenger flow file - mansion_flow.npy
 originalFlow = np.load(inputFile)
 
 expectedColumns = 2 + numFloors * (numFloors + 1)
 
-assert originalFlow.shape == (numIntervals, expectedColumns), (
-    f"Unexpected input shape: {originalFlow.shape}"
-)
+assert originalFlow.shape == (numIntervals, expectedColumns), (f"Unexpected input shape: {originalFlow.shape}")
 
-# reshape passenger data into:
-# [interval, origin floor, arrival + destination probabilities]
-passengerData = originalFlow[:, 2:].reshape(
-    numIntervals,
-    numFloors,
-    numFloors + 1
-)
+# reshape passenger data into: [interval, origin floor, arrival + destination probabilities]
+passengerData = originalFlow[:, 2:].reshape(numIntervals, numFloors, numFloors + 1)
 
 
+# DEFINE FUNCTIONS FOR PASSENGER FLOW GENERATION
 def initialize_flow():
     '''
-    Initialize passenger-flow data with zero arrivals and valid
-    uniform destination probabilities for every origin floor.
+    Initialize passenger-flow data with zero arrivals and valid uniform destination probabilities for every origin floor.
     '''
 
     data = np.zeros_like(passengerData)
@@ -73,8 +58,8 @@ def initialize_flow():
 def assign_uppeak(data, interval, arrivals):
     '''
     Assign uppeak passenger demand.
-
     All passengers originate from floor 1 and travel to floors 2-10.
+    Destinations are distributed uniformly across floors 2-10.
     '''
 
     data[interval, :, 0] = 0.0
@@ -92,7 +77,6 @@ def assign_uppeak(data, interval, arrivals):
 def assign_downpeak(data, interval, arrivals):
     '''
     Assign downpeak passenger demand.
-
     Passengers originate from floors 2-10 and travel to floor 1.
     Arrivals are distributed uniformly across floors 2-10.
     '''
@@ -152,9 +136,7 @@ def assign_interfloor(data, interval, upArrivals, downArrivals):
 
             for destination in range(numFloors):
                 if destination != origin:
-                    data[interval, origin, destination + 1] = (
-                        1.0 / (numFloors - 1)
-                    )
+                    data[interval, origin, destination + 1] = (1.0 / (numFloors - 1))
 
             continue
 
@@ -168,10 +150,7 @@ def assign_interfloor(data, interval, upArrivals, downArrivals):
             numUpDestinations = numFloors - origin - 1
 
             for destination in range(origin + 1, numFloors):
-
-                data[interval, origin, destination + 1] = (
-                    upShare / numUpDestinations
-                )
+                data[interval, origin, destination + 1] = (upShare / numUpDestinations)
 
         # distribute downward destinations uniformly
         if downRate > 0.0:
@@ -179,10 +158,7 @@ def assign_interfloor(data, interval, upArrivals, downArrivals):
             numDownDestinations = origin
 
             for destination in range(origin):
-
-                data[interval, origin, destination + 1] = (
-                    downShare / numDownDestinations
-                )
+                data[interval, origin, destination + 1] = (downShare / numDownDestinations)
 
 
 def validate_flow(data, name):
@@ -201,35 +177,21 @@ def validate_flow(data, name):
     # destination probabilities must sum to one for every origin
     probabilitySums = data[:, :, 1:].sum(axis=2)
 
-    assert np.allclose(probabilitySums, 1.0), (
-        f"{name}: destination probabilities do not sum to 1"
-    )
+    assert np.allclose(probabilitySums, 1.0), (f"{name}: destination probabilities do not sum to 1")
 
     # no passenger can travel to their origin floor
     for origin in range(numFloors):
 
         sameFloorProbability = data[:, origin, origin + 1]
 
-        assert np.allclose(sameFloorProbability, 0.0), (
-            f"{name}: same-floor destination probability found "
-            f"for origin floor {origin + 1}"
-        )
+        assert np.allclose(sameFloorProbability, 0.0), (f"{name}: same-floor destination probability found "f"for origin floor {origin + 1}")
 
     print(f"{name.upper()}")
     print(f"Shape: {data.shape}")
     print(f"Total expected arrivals: {data[:, :, 0].sum():.1f}")
-    print(
-        f"Average arrivals per 5 minutes: "
-        f"{data[:, :, 0].sum(axis=1).mean():.3f}"
-    )
-    print(
-        f"Minimum arrivals per 5 minutes: "
-        f"{data[:, :, 0].sum(axis=1).min():.1f}"
-    )
-    print(
-        f"Maximum arrivals per 5 minutes: "
-        f"{data[:, :, 0].sum(axis=1).max():.1f}"
-    )
+    print(f"Average arrivals per 5 minutes: "f"{data[:, :, 0].sum(axis=1).mean():.3f}")
+    print(f"Minimum arrivals per 5 minutes: "f"{data[:, :, 0].sum(axis=1).min():.1f}")
+    print(f"Maximum arrivals per 5 minutes: "f"{data[:, :, 0].sum(axis=1).max():.1f}")
     print("Destination probabilities: valid")
     print()
 
@@ -242,16 +204,10 @@ def validate_interfloor(data):
     validate_flow(data, "interfloor")
 
     # floor 1 can only have upward destinations (floors 2-10)
-    assert np.allclose(
-        data[:, 0, 2:].sum(axis=1),
-        1.0
-    )
+    assert np.allclose(data[:, 0, 2:].sum(axis=1),1.0)
 
     # top floor can only have downward destinations (floors 1-9)
-    assert np.allclose(
-        data[:, -1, 1:numFloors].sum(axis=1),
-        1.0
-    )
+    assert np.allclose(data[:, -1, 1:numFloors].sum(axis=1),1.0)
 
 
 def save_flow(data, filename):
@@ -271,59 +227,46 @@ def save_flow(data, filename):
     print(f"Saved: {outputPath}")
 
 
-# generate uppeak passenger flow
+# GENERATE UPPEAK PASSENGER FLOW
 upPeakData = initialize_flow()
 
 for interval in range(numIntervals):
 
     profileIndex = interval % 12
 
-    assign_uppeak(
-        upPeakData,
-        interval,
-        upPeakArrivals[profileIndex]
-    )
+    assign_uppeak(upPeakData, interval, uppeakArrivals[profileIndex])
 
 validate_flow(upPeakData, "uppeak")
 save_flow(upPeakData, "uppeak_flow.npy")
 
 
-# generate downpeak passenger flow
+# GENERATE DOWNPEAK PASSENGER FLOW
 downPeakData = initialize_flow()
 
 for interval in range(numIntervals):
 
     profileIndex = interval % 12
 
-    assign_downpeak(
-        downPeakData,
-        interval,
-        downPeakArrivals[profileIndex]
-    )
+    assign_downpeak(downPeakData, interval, downpeakArrivals[profileIndex])
 
 validate_flow(downPeakData, "downpeak")
 save_flow(downPeakData, "downpeak_flow.npy")
 
 
-# generate interfloor passenger flow
+# GENERATE INTERFLOOR PASSENGER FLOW
 interfloorData = initialize_flow()
 
 for interval in range(numIntervals):
 
     profileIndex = interval % 12
 
-    assign_interfloor(
-        interfloorData,
-        interval,
-        interfloorUpArrivals[profileIndex],
-        interfloorDownArrivals[profileIndex]
-    )
+    assign_interfloor(interfloorData, interval, interfloorUpArrivals[profileIndex], interfloorDownArrivals[profileIndex])
 
 validate_interfloor(interfloorData)
 save_flow(interfloorData, "interfloor_flow.npy")
 
 
-# generate mixed 24-hour passenger flow
+# GENERATE MIXED 24-HOUR PASSENGER FLOW
 mixedData = initialize_flow()
 
 for interval in range(numIntervals):
@@ -338,7 +281,7 @@ for interval in range(numIntervals):
         assign_uppeak(
             mixedData,
             interval,
-            upPeakArrivals[profileIndex]
+            uppeakArrivals[profileIndex]
         )
 
     # daytime interfloor: 09:00-16:00
@@ -357,7 +300,7 @@ for interval in range(numIntervals):
         assign_downpeak(
             mixedData,
             interval,
-            downPeakArrivals[profileIndex]
+            downpeakArrivals[profileIndex]
         )
 
     # overnight and evening: low interfloor demand
