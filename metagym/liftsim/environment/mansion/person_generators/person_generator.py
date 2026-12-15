@@ -18,6 +18,7 @@
 
 import sys
 import random
+import numpy as np
 from metagym.liftsim.environment.mansion.utils import PersonType
 from metagym.liftsim.environment.mansion.mansion_config import MansionConfig
 
@@ -29,7 +30,12 @@ class PersonGeneratorBase(object):
     """
 
     def __init__(self):
-        pass
+        self._random = random.Random()
+        self._numpy_random = np.random.RandomState()
+
+    def seed(self, seed=None):
+        self._random.seed(seed)
+        self._numpy_random.seed(seed)
 
     def configure(self, configuration):
         pass
@@ -38,6 +44,7 @@ class PersonGeneratorBase(object):
         self._config = mansion_config
         self._floor_number = self._config.number_of_floors
         self._last_generate_time = self._config.raw_time
+        self._cur_id = 0
 
     def generate_person(self, time):
         """

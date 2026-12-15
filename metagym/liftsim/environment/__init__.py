@@ -13,5 +13,4 @@
 # limitations under the License.
 
 from metagym.liftsim.environment.env import *
-from metagym.liftsim.environment.animation import *
 from metagym.liftsim.environment.mansion import *

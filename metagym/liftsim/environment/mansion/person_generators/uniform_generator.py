@@ -17,7 +17,6 @@
 # Generating Persons In a uniform manner
 
 import sys
-import random
 from metagym.liftsim.environment.mansion.utils import EPSILON
 from metagym.liftsim.environment.mansion.utils import PersonType
 from metagym.liftsim.environment.mansion.mansion_config import MansionConfig
@@ -39,7 +38,7 @@ class UniformPersonGenerator(PersonGeneratorBase):
     def _random_weight(self):
         MIN_WEIGHT = 20
         MAX_WEIGHT = 100
-        return random.uniform(MIN_WEIGHT, MAX_WEIGHT)
+        return self._random.uniform(MIN_WEIGHT, MAX_WEIGHT)
 
     def generate_person(self):
         """
@@ -52,12 +51,12 @@ class UniformPersonGenerator(PersonGeneratorBase):
         ret_persons = []
         time_interval = self._config.raw_time - self._last_generate_time
         for i in range(self._particle_number):
-            if(random.random() < time_interval / self._particle_interval):
-                random_source_floor = random.randint(1, self._floor_number)
-                random_target_floor = random.randint(1, self._floor_number)
+            if(self._random.random() < time_interval / self._particle_interval):
+                random_source_floor = self._random.randint(1, self._floor_number)
+                random_target_floor = self._random.randint(1, self._floor_number)
                 while random_source_floor == random_target_floor:
-                    random_source_floor = random.randint(1, self._floor_number)
-                    random_target_floor = random.randint(1, self._floor_number)
+                    random_source_floor = self._random.randint(1, self._floor_number)
+                    random_target_floor = self._random.randint(1, self._floor_number)
                 random_weight = self._random_weight()
 
                 ret_persons.append(

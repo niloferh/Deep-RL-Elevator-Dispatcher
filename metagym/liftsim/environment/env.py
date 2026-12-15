@@ -51,6 +51,7 @@ class LiftSim(gym.Env):
         gtype = config['PersonGenerator']['PersonGeneratorType']
         person_generator = PersonGenerator(gtype)
         person_generator.configure(config['PersonGenerator'])
+        self._person_generator = person_generator
 
         self._config = MansionConfig(
             dt=time_step,
@@ -80,6 +81,7 @@ class LiftSim(gym.Env):
 
     def seed(self, seed=None):
         set_seed(seed)
+        self._person_generator.seed(seed)
 
     def step(self, action):
         assert type(action) is list, "Type of action should be list"

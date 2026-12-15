@@ -58,6 +58,7 @@ class PPOAgent:
         self.env = env
         self.F = int(env.attribute.NumberOfFloor)
         self.E = int(env.attribute.ElevatorNumber)
+        self.on_route_pickups = self.E in (3, 5)
         self.A = 1 + self.E * 2 * self.F
         self.obs_dim = self.E * (9 + self.F) + 8 * self.F + 4
         self.device = torch.device(device or ('cuda' if torch.cuda.is_available() else 'cpu'))
@@ -78,6 +79,10 @@ class PPOAgent:
 
     def queues(self):
         return self.env._mansion.waiting_queue
+
+    @property
+    def ticks_per_action(self):
+        return 2 if self.on_route_pickups else TICKS_PER_ACTION
 
     def is_free(self, i, observation):
         state = observation.ElevatorStates[i]
@@ -136,18 +141,40 @@ class PPOAgent:
         states = observation.ElevatorStates
         occupied = {(int(car.CurrentDispatchTarget), int(car.DispatchTargetDirection))
                     for car in states if car.CurrentDispatchTarget > 0}
+        if self.on_route_pickups:
+            occupied.update((round(car.Floor), int(car.Direction)) for car in states
+                            if (car.DoorState > 0 or car.DoorIsOpening)
+                            and abs(car.Floor - round(car.Floor)) < .01)
         now = self.env._mansion._config.raw_time
         idle = [i for i in range(self.E) if self.is_free(i, observation)]
+        idle_set = set(idle)
+        mansion = self.env._mansion
         pairs = []
-        for i in idle:
-            car = states[i]
+        for i, car in enumerate(states):
+            on_route = (self.on_route_pickups and car.CurrentDispatchTarget <= 0 and car.ReservedTargetFloors
+                        and car.Direction and abs(car.Velocity) >= .04
+                        and car.DoorState < .03 and not car.OverloadedAlarm
+                        and car.LoadWeight < .75 * car.MaximumLoad)
+            if i not in idle_set and not on_route:
+                continue
             for direction, qs in ((1, up), (-1, down)):
                 for floor, q in enumerate(qs, start=1):
                     if not q or (floor, direction) in occupied:
                         continue
                     distance = abs(float(car.Floor) - floor)
+                    if on_route and not (
+                        direction == car.Direction
+                        and (floor - car.Floor) * direction > 0
+                        and (car.ReservedTargetFloors[0] - floor) * direction >= 0
+                        and mansion._elevators[i]._check_target_validity(floor)
+                    ):
+                        continue
                     oldest = max(0., now - q[-1].AppearTime)
                     preference = -distance + .022 * min(oldest, 300.) + 1.25 * math.log1p(len(q))
+                    if on_route:
+                        # A pickup on the current route avoids a separate empty-car trip.
+                        onboard = mansion.loaded_people[i]
+                        preference += 2.0 if floor == car.ReservedTargetFloors[0] else .5 - .8 * onboard
                     pairs.append((preference, self.encode(i, floor, direction)))
         if pairs:
             pairs.sort(reverse=True)
@@ -205,13 +232,13 @@ class PPOAgent:
             self._remaining -= 1
             return self._command(0)
         action, _, _ = self._choice(self._inputs(observation), greedy=True)
-        self._remaining = TICKS_PER_ACTION - 1
+        self._remaining = self.ticks_per_action - 1
         return self._command(action)
 
     def _advance(self, action, steps):
         """Training only: use the same native steps and cadence as act()."""
         reward = 0.
-        for i in range(min(TICKS_PER_ACTION, steps)):
+        for i in range(min(self.ticks_per_action, steps)):
             observation, r, done, _ = self.env.step(self._command(action if i == 0 else 0))
             reward += float(r)
             if done:
@@ -238,6 +265,8 @@ class PPOAgent:
         advantages = self._tensor(adv)
         targets = oldvalue + advantages
         normalized = (advantages - advantages.mean()) / (advantages.std(unbiased=False) + 1e-8)
+        value_error_sums = torch.zeros_like(oldlp)
+        loss_counts = torch.zeros_like(oldlp)
         self.model.train()
         for _ in range(PPO_EPOCHS):
             stop = False
@@ -245,20 +274,30 @@ class PPOAgent:
                 dist, v = self.model.distribution(states[ix], masks[ix], priors[ix], feats[ix])
                 newlp = dist.log_prob(actions[ix])
                 ratio = torch.exp((newlp - oldlp[ix]).clamp(-20, 20))
-                pi = -torch.minimum(ratio * normalized[ix],
-                                    ratio.clamp(1 - CLIP_EPS, 1 + CLIP_EPS) * normalized[ix]).mean()
-                vf = .5 * (v - targets[ix]).square().mean()
-                loss = pi + VALUE_COEF * vf - ENTROPY_COEF * dist.entropy().mean()
+                policy_objective = torch.minimum(
+                    ratio * normalized[ix],
+                    ratio.clamp(1 - CLIP_EPS, 1 + CLIP_EPS) * normalized[ix],
+                )
+                squared_value_error = (v - targets[ix]).square()
+                entropy = dist.entropy()
+                loss = (
+                    -policy_objective.mean() + VALUE_COEF * (.5 * squared_value_error.mean())
+                    - ENTROPY_COEF * entropy.mean()
+                )
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(self.model.parameters(), .5)
                 optimizer.step()
+                with torch.no_grad():
+                    value_error_sums[ix] += squared_value_error
+                    loss_counts[ix] += 1
                 if (oldlp[ix] - newlp.detach()).mean().item() > TARGET_KL:
                     stop = True
                     break
             if stop:
                 break
         self.model.eval()
+        return value_error_sums.cpu().numpy(), loss_counts.cpu().numpy()
 
     def _imitate(self, optimizer, demo_episodes, imitation_epochs, episode_steps):
         examples = []
@@ -293,11 +332,20 @@ class PPOAgent:
                 optimizer.step()
         self.model.eval()
 
-    def fit(self, total_decisions=60_000, episode_steps=3000, demo_episodes=24,
-            imitation_epochs=16):
-        """Train using shared LiftSim's native reward; no separate metric system."""
+    def fit(self, total_decisions=None, episode_steps=3000, demo_episodes=24,
+            imitation_epochs=16, *, total_episodes=None):
+        """Train using LiftSim's reward with a decision or episode budget."""
+        if total_episodes is not None:
+            if total_episodes < 1 or total_decisions is not None:
+                raise ValueError('Specify a positive PPO episode budget on its own.')
+            decisions_per_episode = (episode_steps + self.ticks_per_action - 1) // self.ticks_per_action
+            total_decisions = total_episodes * decisions_per_episode
+        elif total_decisions is None:
+            total_decisions = 60_000
         if min(total_decisions, episode_steps) < 1 or min(demo_episodes, imitation_epochs) < 0:
             raise ValueError('Invalid PPO training lengths.')
+        self.training_episode_rewards = []
+        self.training_episode_losses = []
         import random
         py_state, np_state = random.getstate(), np.random.get_state()
         devices = [self.device.index if self.device.index is not None else torch.cuda.current_device()] if self.device.type == 'cuda' else []
@@ -313,6 +361,9 @@ class PPOAgent:
                 self.env.seed(self.seed)
                 observation = self.env.reset()
                 step = 0
+                episode_reward = 0.0
+                episode_loss_sum = 0.0
+                episode_loss_count = 0
                 for start in range(0, total_decisions, HORIZON):
                     buffer = []
                     for _ in range(min(HORIZON, total_decisions - start)):
@@ -320,13 +371,31 @@ class PPOAgent:
                         action, logp, value = self._choice(inputs)
                         observation, reward, done, n = self._advance(action, episode_steps - step)
                         step += n
+                        episode_reward += reward
                         done = bool(done or step >= episode_steps)
                         buffer.append((*inputs, action, logp, value, reward, done))
                         if done:
+                            self.training_episode_rewards.append(episode_reward)
+                            if len(self.training_episode_rewards) == total_episodes:
+                                break
                             observation = self.env.reset()
                             step = 0
+                            episode_reward = 0.0
                     end_value = 0. if buffer[-1][-1] else self._choice(self._inputs(observation), greedy=True)[2]
-                    self._update(buffer, end_value, optimizer)
+                    loss_sums, loss_counts = self._update(buffer, end_value, optimizer)
+                    # A rollout can end mid-episode, so carry its loss totals forward.
+                    for transition, loss_sum, loss_count in zip(buffer, loss_sums, loss_counts):
+                        episode_loss_sum += float(loss_sum)
+                        episode_loss_count += int(loss_count)
+                        if transition[-1]:
+                            average_loss = (
+                                episode_loss_sum / episode_loss_count if episode_loss_count else math.nan
+                            )
+                            self.training_episode_losses.append(average_loss)
+                            episode_loss_sum = 0.0
+                            episode_loss_count = 0
+                    if len(self.training_episode_rewards) == total_episodes:
+                        break
         finally:
             random.setstate(py_state)
             np.random.set_state(np_state)
@@ -341,12 +410,14 @@ class PPOAgent:
         path = Path(checkpoint)
         path.parent.mkdir(parents=True, exist_ok=True)
         torch.save({'model_state_dict': self.model.state_dict(), 'obs_dim': self.obs_dim,
-                    'action_dim': self.A, 'feat_dim': self.FEAT_DIM}, path)
+                    'action_dim': self.A, 'feat_dim': self.FEAT_DIM,
+                    'on_route_pickups': self.on_route_pickups}, path)
 
     def load(self, checkpoint):
         data = torch.load(checkpoint, map_location=self.device, weights_only=True)
         if (data['obs_dim'], data['action_dim'], data['feat_dim']) != (self.obs_dim, self.A, self.FEAT_DIM):
             raise ValueError('PPO checkpoint does not match this building configuration.')
+        self.on_route_pickups = data.get('on_route_pickups', False)
         self.model.load_state_dict(data['model_state_dict'])
         self.model.eval()
         self._trained = True

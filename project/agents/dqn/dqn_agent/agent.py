@@ -10,6 +10,13 @@ from .network import DQN
 from .replay_buffer import ReplayBuffer
 
 
+EMPTY_LOAD_TOLERANCE = 1e-9
+
+
+class DQNCheckpointMismatch(ValueError):
+    """The checkpoint dimensions differ from the evaluation environment."""
+
+
 class DQNAgent:
     def __init__(
         self,
@@ -20,12 +27,20 @@ class DQNAgent:
         buffer_capacity=100000,
         batch_size=64,
         target_update_frequency=1000,
-        device=None
+        device=None,
+        observed_elevators=None,
+        masked_dispatch=False,
+        seed=None,
     ):
         """Initialize the DQN agent"""
 
         self.state_dim = state_dim
         self.action_dim = action_dim
+        self.observed_elevators = observed_elevators
+        self.masked_dispatch = masked_dispatch
+        self._random = random.Random(seed)
+        self.training_episode_rewards = []
+        self.training_config = None
 
         self.gamma = gamma
         self.batch_size = batch_size
@@ -65,12 +80,12 @@ class DQNAgent:
         self.loss_function = nn.MSELoss()
 
         # Replay buffer
-        self.replay_buffer = ReplayBuffer(buffer_capacity)
+        self.replay_buffer = ReplayBuffer(buffer_capacity, rng=self._random)
 
         self.learn_steps = 0
 
     @staticmethod
-    def get_state(observation):
+    def get_state(observation, observed_elevators=None):
         """
         Convert a raw MansionState into one numerical state per elevator.
 
@@ -90,9 +105,16 @@ class DQNAgent:
         for elevator_id, elevator in enumerate(elevator_states):
 
             elevator_features = []
+            visible_ids = range(num_elevators)
+            if observed_elevators is not None and observed_elevators < num_elevators:
+                peers = sorted(
+                    (i for i in visible_ids if i != elevator_id),
+                    key=lambda i: (abs(elevator_states[i].Floor - elevator.Floor), i),
+                )
+                visible_ids = sorted([elevator_id, *peers[:observed_elevators - 1]])
 
-            # Features for every elevator in the building
-            for other in elevator_states:
+            for i in visible_ids:
+                other = elevator_states[i]
                 elevator_features.extend([
                     other.Floor / other.MaximumFloor,
                     other.Velocity / other.MaximumSpeed
@@ -110,7 +132,7 @@ class DQNAgent:
             # Identity of the elevator making the decision.
             elevator_features.extend([
                 1.0 if i == elevator_id else 0.0
-                for i in range(num_elevators)
+                for i in visible_ids
             ])
 
             # Outstanding upward requests.
@@ -164,7 +186,7 @@ class DQNAgent:
         return commands
     
 
-    def select_action(self, state, epsilon=0.0):
+    def select_action(self, state, epsilon=0.0, mask=None):
         """
         Select an action using an epsilon-greedy policy.
 
@@ -172,8 +194,10 @@ class DQNAgent:
         Otherwise, choose the action with the highest Q-value.
         """
 
-        if random.random() < epsilon:
-            return random.randrange(self.action_dim)
+        if epsilon > 0 and self._random.random() < epsilon:
+            if mask is not None:
+                return int(self._random.choice(np.flatnonzero(mask)))
+            return self._random.randrange(self.action_dim)
 
         state_tensor = torch.tensor(
             state,
@@ -184,7 +208,55 @@ class DQNAgent:
         with torch.no_grad():
             q_values = self.policy_network(state_tensor)
 
+        if mask is not None:
+            q_values = q_values.masked_fill(~torch.as_tensor(mask, device=self.device), -torch.inf)
         return q_values.argmax(dim=1).item()
+
+    def dispatch_masks(self, observation):
+        """Allow idle cars to claim active, unassigned hall calls."""
+        cars = observation.ElevatorStates
+        floors = cars[0].MaximumFloor
+        active_calls = {
+            (floor, direction)
+            for direction, requests in ((1, observation.RequiringUpwardFloors),
+                                        (-1, observation.RequiringDownwardFloors))
+            for floor in requests
+        }
+        occupied = {
+            (car.CurrentDispatchTarget, car.DispatchTargetDirection)
+            for car in cars if car.CurrentDispatchTarget > 0
+        }
+        calls = active_calls - occupied
+        masks = np.zeros((len(cars), self.action_dim), dtype=bool)
+        for index, car in enumerate(cars):
+            # Boarding and unloading can leave a tiny positive load on an empty car.
+            idle = (car.CurrentDispatchTarget <= 0 and not car.ReservedTargetFloors
+                    and abs(car.Velocity) < 0.04 and car.DoorState < 0.03
+                    and not car.DoorIsOpening and not car.DoorIsClosing
+                    and car.LoadWeight <= EMPTY_LOAD_TOLERANCE)
+            if idle:
+                for floor, direction in calls:
+                    masks[index, floor - 1 + (floors if direction == -1 else 0)] = True
+            masks[index, -1] = not masks[index].any()
+        return masks
+
+    def select_dispatches(self, observation, states, epsilon=0.0):
+        masks = self.dispatch_masks(observation)
+        cars = observation.ElevatorStates
+        floors = cars[0].MaximumFloor
+        # Give the car closest to a feasible call first choice.
+        eligible = [index for index, mask in enumerate(masks) if not mask[-1]]
+        eligible.sort(key=lambda index: min(
+            abs(cars[index].Floor - (action % floors + 1))
+            for action in np.flatnonzero(masks[index])
+        ))
+        actions = [self.action_dim - 1] * len(cars)
+        for index in eligible:
+            if masks[index].any():
+                action = self.select_action(states[index], epsilon, masks[index])
+                actions[index] = action
+                masks[:, action] = False
+        return actions
 
     def act(self, observation):
         """
@@ -194,12 +266,11 @@ class DQNAgent:
         expected by LiftSim.step().
         """
 
-        states = self.get_state(observation)
-
-        action_indices = [
-            self.select_action(state, epsilon=0.0)
-            for state in states
-        ]
+        states = self.get_state(observation, self.observed_elevators)
+        if self.masked_dispatch:
+            action_indices = self.select_dispatches(observation, states)
+        else:
+            action_indices = [self.select_action(state) for state in states]
 
         return self.actions_to_commands(action_indices, observation)
     
@@ -210,7 +281,8 @@ class DQNAgent:
         action,
         reward,
         next_state,
-        done
+        done,
+        next_mask=None,
     ):
         """Store an experience in the replay buffer."""
 
@@ -219,7 +291,8 @@ class DQNAgent:
             action,
             reward,
             np.array(next_state, dtype=np.float32, copy=True),
-            done
+            done,
+            next_mask,
         )
 
     def learn(self):
@@ -229,7 +302,7 @@ class DQNAgent:
             return None
 
         # Sample a batch of experiences
-        states, actions, rewards, next_states, dones = (
+        states, actions, rewards, next_states, dones, next_masks = (
             self.replay_buffer.sample(self.batch_size)
         )
 
@@ -269,9 +342,15 @@ class DQNAgent:
 
         # Calculate target Q-values
         with torch.no_grad():
-            next_q_values = self.target_network(
-                next_states
-            ).max(dim=1, keepdim=True)[0]
+            next_values = self.target_network(next_states)
+            if any(mask is not None for mask in next_masks):
+                unrestricted = np.ones(self.action_dim, dtype=bool)
+                masks = torch.as_tensor(
+                    np.stack([mask if mask is not None else unrestricted for mask in next_masks]),
+                    device=self.device,
+                )
+                next_values = next_values.masked_fill(~masks, -torch.inf)
+            next_q_values = next_values.max(dim=1, keepdim=True).values
 
             target_q_values = (
                 rewards
@@ -304,7 +383,7 @@ class DQNAgent:
         return loss.item()
 
     def load_checkpoint(self, checkpoint_path):
-        """Load trained policy network weights."""
+        """Load trained policy weights and any saved training history."""
 
         checkpoint = torch.load(
             checkpoint_path,
@@ -313,13 +392,16 @@ class DQNAgent:
 
         # Verify network dimensions match the checkpoint
         if checkpoint["state_dim"] != self.state_dim:
-            raise ValueError("Checkpoint state dimension mismatch.")
+            raise DQNCheckpointMismatch("Checkpoint state dimension mismatch.")
         if checkpoint["action_dim"] != self.action_dim:
-            raise ValueError("Checkpoint action dimension mismatch.")
+            raise DQNCheckpointMismatch("Checkpoint action dimension mismatch.")
 
+        self.masked_dispatch = checkpoint.get("masked_dispatch", False)
         self.policy_network.load_state_dict(
             checkpoint["policy_network"]
         )
         self.policy_network.eval()
+        self.training_episode_rewards = checkpoint.get("training_episode_rewards", [])
+        self.training_config = checkpoint.get("training_config")
 
         print(f"DQN checkpoint loaded from: {checkpoint_path}")
