@@ -12,7 +12,7 @@ PROJECT_DIR = Path(__file__).resolve().parent / "project"
 TRAINING_EPISODES = 24
 EVALUATION_EPISODES = 10
 TRAINING_EPISODE_STEPS = 21600
-EVALUATION_PISODE_STEPS = 7200
+EVALUATION_EPISODE_STEPS = 7200
 BENCHMARK_EVALUATION_SEED = 2000
 PEAK_TRAFFIC = ("uppeak", "downpeak")
 CONFIGS = {
@@ -198,7 +198,7 @@ def evaluate_config(config, args, training_run=None, transfer_checkpoints=None):
         dqn_checkpoint = training_run / f"dqn_{config_stem}_standard_masked.pth"
         print(f"Training DQN on {config} for {TRAINING_EPISODES} episodes", flush=True)
         train_dqn.train(PROJECT_DIR / "config" / config, TRAINING_EPISODES,
-                        episode_steps=EPISODE_STEPS,
+                        episode_steps=TRAINING_EPISODE_STEPS,
                         checkpoint_path=dqn_checkpoint,
                         plots_dir=PROJECT_DIR / "plots" / training_run.name / config_stem)
         agents["DQN"] = {"dqn_checkpoint": dqn_checkpoint}
@@ -235,6 +235,7 @@ def evaluate_config(config, args, training_run=None, transfer_checkpoints=None):
             ppo_checkpoint = transfer_checkpoints["PPO"]
         agents["PPO"] = {"ppo_checkpoint": ppo_checkpoint}
         if ppo_checkpoint is None:
+            agents["PPO"]["ppo_train_episode_steps"] = TRAINING_EPISODE_STEPS
             if args.ppo_train_decisions is None:
                 agents["PPO"]["ppo_train_episodes"] = TRAINING_EPISODES
             else:
@@ -255,7 +256,7 @@ def evaluate_config(config, args, training_run=None, transfer_checkpoints=None):
         frames = [] if record_video else None
         try:
             results[agent] = test_agents(
-                agent, config, num_test_episodes=EVALUATION_EPISODES, num_episode_steps=EPISODE_STEPS,
+                agent, config, num_test_episodes=EVALUATION_EPISODES, num_episode_steps=EVALUATION_EPISODE_STEPS,
                 print_elevator_status=args.verbose, render=args.render,
                 evaluation_seed=evaluation_seed, video_frames=frames, frame_stride=frame_stride,
                 include_training_plots=not peak_traffic, **options,

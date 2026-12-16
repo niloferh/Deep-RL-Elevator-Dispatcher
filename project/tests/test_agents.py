@@ -1,46 +1,40 @@
-from pathlib import Path
+"""Shared LiftSim evaluation, episode reporting, and benchmark plots."""
+
 import csv
 from configparser import ConfigParser
-from statistics import mean
 from datetime import datetime
+from pathlib import Path
+from statistics import mean
 
-from metagym.liftsim.environment.env import LiftSim
-from metagym.liftsim.environment.mansion import mansion_manager
 from metagym.liftsim.environment.animation_scene import capture_scene
-
-### COMPLETE - ADD LIBRARIES THAT YOU NEED TO RUN YOUR AGENT
-from project.agents.random_agent import RandomAgent
-from project.agents.nearest_car_agent import NearestCarAgent
+from metagym.liftsim.environment.env import LiftSim
 from project.agents.collective_control_agent import CollectiveControlAgent
-from project.agents.ppo_agent import PPOAgent
 from project.agents.dqn.dqn_agent.agent import DQNAgent
+from project.agents.nearest_car_agent import NearestCarAgent
+from project.agents.ppo_agent import PPOAgent
+from project.agents.random_agent import RandomAgent
 from project.simulation_video import POLICY_LABELS
+
+
+PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 
 def test_agents(agent_type, config_filename, num_test_episodes, num_episode_steps,
                 print_elevator_status=True, render=True, *, ppo_checkpoint=None,
-                ppo_train_decisions=60_000, ppo_train_episodes=None, ppo_output_checkpoint=None,
+                ppo_train_decisions=60_000, ppo_train_episodes=None, ppo_train_episode_steps=None,
+                ppo_output_checkpoint=None,
                 dqn_checkpoint='dqn_elevator.pth', dqn_observed_elevators=None,
                 evaluation_seed=None, video_frames=None, frame_stride=5, include_training_plots=True):
-    
-    # SET CONFIG FILE BASED ON INPUT PARAMETER
-
-    # Get config file path
-    PROJECT_DIR = Path(__file__).resolve().parent.parent # get file path of project folder 
-    CONFIG_DIR = PROJECT_DIR / "config"                 # get file path of config folder
-    config_file_path = CONFIG_DIR / config_filename      # get file path of input parameter config file
-    
-    # verify config file path exists 
+    """Run fixed-length episodes and return the same per-episode records written to CSV."""
+    config_file_path = PROJECT_DIR / "config" / config_filename
     if not config_file_path.is_file():
         raise FileNotFoundError(f"Configuration file not found: {config_file_path}")
-    
-    # INITIALIZE AND SET CONFIG FILE FOR ENVIRONMENT
-    env = LiftSim(config_file = config_file_path)
-    
-    # INITIALIZE AGENT SPECIFIED IN INPUT PARAMETER
+
+    env = LiftSim(config_file=config_file_path)
+
     match agent_type:
         case "random":
-            agent = RandomAgent(num_elevators=env._mansion._elevator_number, seed=42) 
+            agent = RandomAgent(num_elevators=env._mansion._elevator_number, seed=42)
         case "nearest_car":
             agent = NearestCarAgent(num_elevators=env._mansion._elevator_number)
         case "collective_control":
@@ -59,23 +53,20 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
         case "PPO":
             agent = PPOAgent(env, checkpoint=ppo_checkpoint)
             if ppo_checkpoint is None:
+                training_steps = num_episode_steps if ppo_train_episode_steps is None else ppo_train_episode_steps
                 if ppo_train_episodes is None:
-                    agent.fit(total_decisions=ppo_train_decisions, episode_steps=num_episode_steps)
+                    agent.fit(total_decisions=ppo_train_decisions, episode_steps=training_steps)
                 else:
-                    agent.fit(total_episodes=ppo_train_episodes, episode_steps=num_episode_steps, demo_episodes=0)
+                    agent.fit(total_episodes=ppo_train_episodes, episode_steps=training_steps, demo_episodes=0)
                 if ppo_output_checkpoint is not None:
                     agent.save(ppo_output_checkpoint)
                     print(f"PPO model saved to {ppo_output_checkpoint}", flush=True)
         case _:
             raise ValueError(f"Unknown agent type: {agent_type}")
-    
-    # INITIALIZE LIST TO STORE EPISODE RESULTS     
+
     all_results = []
-    
-    # START AGENT-ENVIRONMENT INTERACTION ACROSS TEST EPISODES
-    for episode in range(1, num_test_episodes+1):
-        
-        # initialize environment
+
+    for episode in range(1, num_test_episodes + 1):
         if evaluation_seed is not None:
             env.seed(evaluation_seed + episode - 1)
         observation = env.reset()
@@ -87,54 +78,40 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
             video_frames.append(capture_scene(env._mansion))
         done = False
         step = 0
-        
-        # initialize parameters to track evaluation metrics per episode
+
         episode_reward = 0
         total_waiting_time = 0
         total_energy_consumed = 0
         total_abandoned_passengers = 0
-        
+
         # reset mansion statistics (otherwise will accumulate over episodes)
         env._mansion._delivered_person.clear()
         env._mansion._generated_person.clear()
         env._mansion._abandoned_person.clear()
         env._mansion._cumulative_waiting_time.clear()
         env._mansion._cumulative_energy_consumption.clear()
-        
 
         while not done and step < num_episode_steps:
-            # call agent algorithm to generate action - COMPLETE -  EITHER WE ALL HAVE AN ACTION FUNCTION CALLED act() OR I IMPLEMENT ANOTHER MATCH/CASE STATEMENT HERE
             action = agent.act(observation)
-            
             observation, reward, done, info = env.step(action)
-            
-            # increment step index
+
             step += 1
             if record_episode and step % frame_stride == 0:
                 video_frames.append(capture_scene(env._mansion))
 
-            # update metrics per episode from info dictionary
             episode_reward += reward
             total_waiting_time += info['time_consume']
             total_energy_consumed += info['energy_consume']
             total_abandoned_passengers += info['given_up_persons']
-            
-            # update animation
-            if render: 
+
+            if render:
                 env.render()
 
-            # print out information during episode while running - for debugging purposes
-            # print(f"Step: {step}")
-            # print(f"Action: {action}") 
-            # print(f"Reward: {reward}")
-            # print(info)
-            
-            if print_elevator_status == True:
-                # print out elevator statuses 
+            if print_elevator_status:
                 print("-----------------------------------------------------------")
                 default_action = [-1, 0]
                 for elevator in range(env._mansion._elevator_number):
-                    curr_action = [action[2 * elevator], action[2 * elevator +1]]
+                    curr_action = [action[2 * elevator], action[2 * elevator + 1]]
                     if curr_action == default_action:
                         if observation.ElevatorStates[elevator].ReservedTargetFloors:
                             print(f"Elevator {elevator} Drop Off in Progress at {observation.ElevatorStates[elevator].ReservedTargetFloors}")
@@ -146,11 +123,8 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
                     else:
                         print(f"Elevator {elevator} Pickup at {curr_action}")
 
-        
-        # for each episode get statistics provided by environment
         environment_statistics = env._mansion.get_statistics()
 
-        # collect episode results
         episode_results = {
             "episode": episode,
             "agent": agent_type,
@@ -161,27 +135,16 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
             "total_energy_consumed": total_energy_consumed,
             "total_abandoned_passengers": total_abandoned_passengers,
         }
-        
-        # add environment statistics as individual dictionary items
+
         for key, value in environment_statistics.items():
             episode_results[f"Environment Stat - {key}"] = value
 
         all_results.append(episode_results)
 
-        # print out statistics after each episode - for debugging purposes
-        # print(f"\nTotal reward: {episode_reward}")
-        # print(f"Total waiting time: {total_waiting_time}")
-        # print(f"Total energy consumed: {total_energy_consumed}")
-        # print(f"Total abandoned passengers: {total_abandoned_passengers}")
-        # print(environment_statistics)        
-        
-        # print progress
         print(f"Episode {episode} completed")
-        
-    # close environment
+
     env.close()
-    
-    # save all results to file
+
     results_file = save_results(all_results, agent_type, config_filename)
     if include_training_plots:
         training_rewards = getattr(agent, "training_episode_rewards", [])
@@ -197,30 +160,16 @@ def test_agents(agent_type, config_filename, num_test_episodes, num_episode_step
 
 
 def save_results(results, agent_type, config_filename):
-
-    # create results directory for agent and configuration
-    PROJECT_DIR = Path(__file__).resolve().parent.parent # get file path of project folder 
-    RESULTS_DIR = PROJECT_DIR / "results"
     config_name = Path(config_filename).stem
-    results_dir = RESULTS_DIR / agent_type / config_name
+    results_dir = PROJECT_DIR / "results" / agent_type / config_name
     results_dir.mkdir(parents=True, exist_ok=True)
 
-    # generate unique results filename
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     results_file = results_dir / f"{agent_type}_{config_name}_results_{timestamp}.csv"
 
-    # create CSV file and write results
     with open(results_file, "w", newline="", encoding="utf-8") as file:
-
-        # define CSV headers
-        fieldnames = results[0].keys()
-
-        writer = csv.DictWriter(file, fieldnames=fieldnames)
-
-        # write headers
+        writer = csv.DictWriter(file, fieldnames=results[0].keys())
         writer.writeheader()
-
-        # write episode results
         writer.writerows(results)
 
     print(f"Results saved to: {results_file}")
@@ -302,11 +251,10 @@ def compare_agents(results_by_agent, config_filename):
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     config_name = Path(config_filename).stem
-    project_dir = Path(__file__).resolve().parent.parent
-    plot_file = project_dir / "plots" / f"agent_comparison_{config_name}_{timestamp}.png"
+    plot_file = PROJECT_DIR / "plots" / f"agent_comparison_{config_name}_{timestamp}.png"
 
     config = ConfigParser()
-    config.read(project_dir / "config" / config_filename)
+    config.read(PROJECT_DIR / "config" / config_filename)
     building = config["MansionInfo"]
     traffic = config["PersonGenerator"]
     traffic_label = traffic["PersonGeneratorType"].title()

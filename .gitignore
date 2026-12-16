@@ -1,33 +1,27 @@
-*.pyc
+.DS_Store
 .*.un~
 *.log
 result1
 result2
 stable_diff
 
-build/
-rlschool.egg-info/
-*.whl
-
-
-# ADDED BY KHALESAH
-# python virtual environment
+# Python environments and build artifacts
 .venv/
 venv/
-
-# python generated files
 __pycache__/
 *.py[cod]
 *.egg-info/
+*.whl
+build/
+dist/
 
-# simulation-generated files
+# Simulation output
 animation_buffer/
 image_buffer/
 
-# generated results
+# Generated benchmark results
 project/results/
 project/plots/
 project/videos/
 project/checkpoints/
-dist/
 outputs/
