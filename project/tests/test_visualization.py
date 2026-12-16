@@ -15,6 +15,11 @@ for i in range(100):
 ### TEST CASE 2
 from metagym.liftsim.environment.env import LiftSim
 
+from PIL import Image
+# Compatibility fix for Pyglet 1.5.0 and newer Pillow versions
+if not hasattr(Image, "fromstring"):
+    Image.fromstring = Image.frombytes
+
 env = LiftSim()
 observation = env.reset()
 

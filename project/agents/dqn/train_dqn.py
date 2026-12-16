@@ -5,12 +5,13 @@ from pathlib import Path
 import numpy as np
 import torch
 import matplotlib.pyplot as plt
-import gym
-import metagym.liftsim
+#import gym
+#import metagym.liftsim
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT))
 
+from metagym.liftsim.environment.env import LiftSim
 from project.agents.dqn.dqn_agent.agent import DQNAgent
 
 
@@ -22,8 +23,8 @@ PLOTS_DIR = PROJECT_DIR / "plots"
 
 # Training configuration
 
-NUM_EPISODES = 500
-MAX_STEPS_PER_EPISODE = 1000
+NUM_EPISODES = 24
+MAX_STEPS_PER_EPISODE = 7200
 
 LEARNING_RATE = 1e-3
 GAMMA = 0.99
@@ -103,11 +104,12 @@ def train(config_path=CONFIG_PATH, num_episodes=NUM_EPISODES, *,
 
     # Initialize environment
 
-    env = gym.make(
-        "liftsim-v0",
-        config_file=config_path,
-        disable_env_checker=True
-    )
+    # env = gym.make(
+    #     "liftsim-v0",
+    #     config_file=config_path,
+    #     disable_env_checker=True
+    # )
+    env = LiftSim(config_file = config_path)
 
     initial_observation = reset_environment(env, seed=SEED)
 

@@ -1,43 +1,45 @@
 from argparse import ArgumentParser
-from copy import copy
 from pathlib import Path
 from tempfile import mkdtemp
 
-from project.agents.dqn.dqn_agent.agent import DQNCheckpointMismatch
+from metagym.liftsim.environment.env import LiftSim
+
+from project.agents.ppo_agent import PPOAgent
 from project.simulation_video import save_simulation_video
-from project.tests.test_agents import compare_agents, plot_fleet_comparison, test_agents
+from project.tests.test_agents import (
+    compare_agents, plot_fleet_comparison, plot_training_reward, plot_training_series, test_agents,
+)
 
 
 PROJECT_DIR = Path(__file__).resolve().parent / "project"
 TRAINING_EPISODES = 24
 EVALUATION_EPISODES = 10
-TRAINING_EPISODE_STEPS = 21600
-EVALUATION_EPISODE_STEPS = 7200
+TRAIN_EPISODE_STEPS = 21600
+EVAL_EPISODE_STEPS = 7200
 BENCHMARK_EVALUATION_SEED = 2000
-PEAK_TRAFFIC = ("uppeak", "downpeak")
-CONFIGS = {
-    3: "config_three_elevators.ini",
-    5: "config_five_elevators.ini",
-    8: "config_eight_elevators.ini",
-}
-TRAFFIC_CONFIGS = {
-    "uniform": CONFIGS,
-    **{
-        pattern: {count: f"config_{count}_elevators_{pattern}.ini" for count in (4, 6, 8)}
-        for pattern in ("mixed", "interfloor", *PEAK_TRAFFIC)
-    },
+ELEVATOR_COUNTS = (4, 6, 8)
+EVAL_PATTERNS = ("interfloor", "uppeak", "downpeak")
+
+# Training data: mixed traffic. Evaluation data: interfloor, uppeak, downpeak.
+# NOTE: the mixed config filenames below are assumed to follow the same naming
+# scheme as the other patterns. Adjust if yours differ.
+MIXED_CONFIGS = {count: f"config_{count}_elevators_mixed.ini" for count in ELEVATOR_COUNTS}
+EVAL_CONFIGS = {
+    pattern: {count: f"config_{count}_elevators_{pattern}.ini" for count in ELEVATOR_COUNTS}
+    for pattern in EVAL_PATTERNS
 }
 
 
-def interfloor_checkpoints(run, count):
-    stem = Path(TRAFFIC_CONFIGS["interfloor"][count]).stem
+def mixed_checkpoints(run, count):
+    stem = Path(MIXED_CONFIGS[count]).stem
     return {
         "DQN": run / f"dqn_{stem}_standard_masked.pth",
         "PPO": run / f"ppo_{stem}.pt",
     }
 
 
-def find_interfloor_run(counts, required_agents, requested_run):
+def find_mixed_run(counts, required_agents, requested_run):
+    """Locate a saved mixed-training run that has all the needed checkpoints."""
     checkpoint_dir = PROJECT_DIR / "checkpoints"
     if requested_run is not None:
         requested_run = requested_run.expanduser()
@@ -46,13 +48,13 @@ def find_interfloor_run(counts, required_agents, requested_run):
         candidates = (requested_run.resolve(),)
     else:
         candidates = sorted(
-            (path for path in checkpoint_dir.glob("interfloor-*") if path.is_dir()),
+            (path for path in checkpoint_dir.glob("mixed-*") if path.is_dir()),
             key=lambda path: path.stat().st_mtime_ns,
             reverse=True,
         )
 
     for run in candidates:
-        checkpoints = {count: interfloor_checkpoints(run, count) for count in counts}
+        checkpoints = {count: mixed_checkpoints(run, count) for count in counts}
         missing = [
             checkpoints[count][agent].name
             for count in counts
@@ -62,13 +64,52 @@ def find_interfloor_run(counts, required_agents, requested_run):
         if not missing:
             return run, checkpoints
         if requested_run is not None:
-            raise FileNotFoundError(f"Missing Interfloor checkpoints in {run}: {', '.join(missing)}")
+            raise FileNotFoundError(f"Missing Mixed checkpoints in {run}: {', '.join(missing)}")
 
-    raise FileNotFoundError("No Interfloor run has the checkpoints for the selected agents and elevator counts.")
+    raise FileNotFoundError("No Mixed run has the checkpoints for the selected agents and elevator counts.")
+
+
+def train_on_mixed(count, training_run, *, train_ppo=True):
+    """Train DQN and PPO on the mixed-traffic config for one building size."""
+    from project.agents.dqn import train_dqn
+
+    config = MIXED_CONFIGS[count]
+    config_stem = Path(config).stem
+    checkpoints = mixed_checkpoints(training_run, count)
+
+    print(f"\nTraining DQN on {config} for {TRAINING_EPISODES} episodes "
+          f"x {TRAIN_EPISODE_STEPS} steps", flush=True)
+    train_dqn.train(PROJECT_DIR / "config" / config, TRAINING_EPISODES,
+                    episode_steps=TRAIN_EPISODE_STEPS,
+                    checkpoint_path=checkpoints["DQN"],
+                    plots_dir=PROJECT_DIR / "plots" / training_run.name / config_stem)
+
+    if train_ppo:
+        print(f"Training PPO on {config} for {TRAINING_EPISODES} episodes "
+              f"x {TRAIN_EPISODE_STEPS} steps", flush=True)
+        # Same training call test_agents makes, without its evaluation phase.
+        env = LiftSim(config_file=PROJECT_DIR / "config" / config)
+        agent = PPOAgent(env, checkpoint=None)
+        agent.fit(total_episodes=TRAINING_EPISODES, episode_steps=TRAIN_EPISODE_STEPS,
+                  demo_episodes=0)
+        agent.save(checkpoints["PPO"])
+        print(f"PPO model saved to {checkpoints['PPO']}", flush=True)
+        env.close()
+
+        plots_dir = PROJECT_DIR / "plots" / training_run.name / config_stem
+        plots_dir.mkdir(parents=True, exist_ok=True)
+        rewards = getattr(agent, "training_episode_rewards", [])
+        if rewards:
+            plot_training_reward(rewards, plots_dir / "ppo_training_reward.png", "PPO", config)
+        losses = getattr(agent, "training_episode_losses", [])
+        if losses:
+            plot_training_series(losses, plots_dir / "ppo_training_loss.png", "PPO",
+                                 "loss", "Mean squared value error")
+    return checkpoints
 
 
 def main():
-    parser = ArgumentParser(description="Compare elevator dispatch agents.")
+    parser = ArgumentParser(description="Train on mixed traffic, evaluate on Interfloor, Uppeak, and Downpeak.")
     parser.add_argument("--render", action="store_true", help="Show the LiftSim animation window.")
     parser.add_argument("--verbose", action="store_true", help="Print elevator status at every step.")
     parser.add_argument("--no-video", action="store_true", help="Skip simulation videos in --all mode.")
@@ -78,196 +119,115 @@ def main():
     mode.add_argument("--ppo", dest="agent", action="store_const", const="PPO", help="Evaluate PPO only.")
     mode.add_argument("--dqn", dest="agent", action="store_const", const="DQN", help="Evaluate DQN only.")
     mode.add_argument("--all", action="store_true",
-                      help="Compare all agents on Interfloor, Uppeak, and Downpeak. "
-                           "Train on Interfloor and reuse those checkpoints for both peak patterns.")
-    parser.add_argument("--traffic", choices=TRAFFIC_CONFIGS,
-                        help="Run a single traffic pattern. Interfloor, Uppeak, and Downpeak use "
-                             "4, 6, or 8 elevators. Uniform uses 3, 5, or 8 and is the default without --all.")
-    parser.add_argument("--elevators", type=int,
-                        help="Select one building size for the chosen traffic pattern.")
+                      help="Train DQN and PPO on Mixed traffic, then compare all agents on "
+                           "Interfloor, Uppeak, and Downpeak.")
+    parser.add_argument("--traffic", choices=EVAL_PATTERNS,
+                        help="Evaluate a single traffic pattern (default: all three with --all, "
+                             "interfloor otherwise).")
+    parser.add_argument("--elevators", type=int, choices=ELEVATOR_COUNTS,
+                        help="Select one building size.")
     parser.add_argument("--ppo-checkpoint", type=Path, help="Use saved PPO weights for evaluation.")
-    parser.add_argument("--interfloor-run", type=Path,
-                        help="Interfloor checkpoint folder name or path for Uppeak and Downpeak evaluations. "
+    parser.add_argument("--mixed-run", type=Path,
+                        help="Mixed checkpoint folder name or path to evaluate. "
                              "Defaults to the newest run with all required checkpoints.")
-    parser.add_argument("--ppo-train-decisions", type=int,
-                        help=f"Use a decision budget for a standalone PPO run instead of {TRAINING_EPISODES} episodes.")
     args = parser.parse_args()
-    all_traffic_patterns = args.all and args.traffic is None
-    args.traffic = args.traffic or ("interfloor" if args.all else "uniform")
-    peak_traffic = args.traffic in PEAK_TRAFFIC
-    if args.interfloor_run is not None and not peak_traffic:
-        parser.error("--interfloor-run selects checkpoints for Uppeak or Downpeak evaluation.")
-    configs = TRAFFIC_CONFIGS[args.traffic]
-    if args.elevators is not None and args.elevators not in configs:
-        sizes = ", ".join(str(count) for count in configs)
-        parser.error(f"--elevators must be one of {sizes} for {args.traffic} traffic.")
-    if args.ppo_train_decisions is not None:
-        if peak_traffic:
-            parser.error("Uppeak and Downpeak are evaluation-only.")
-        if args.ppo_train_decisions < 1:
-            parser.error("--ppo-train-decisions must be positive.")
-        if args.all:
-            parser.error(f"--all uses the same {TRAINING_EPISODES} training episodes for PPO and DQN.")
 
     if args.ppo_checkpoint is not None:
         if args.agent not in (None, "PPO"):
             parser.error("--ppo-checkpoint can only be used with PPO or --all.")
         args.ppo_checkpoint = args.ppo_checkpoint.expanduser()
         if not args.ppo_checkpoint.is_file():
-            parser.error(f"PPO checkpoint file not found at {args.ppo_checkpoint}. "
-                         "Run 'python3 main.py --ppo' to train and evaluate PPO.")
+            parser.error(f"PPO checkpoint file not found at {args.ppo_checkpoint}.")
+        if args.all and args.elevators is None:
+            parser.error("Select --elevators when using one PPO checkpoint with --all.")
+        if not args.all:
+            args.agent = "PPO"
 
-    if args.ppo_checkpoint is not None and not args.all:
-        args.agent = "PPO"
-    if args.all and args.ppo_checkpoint is not None and args.elevators is None:
-        parser.error("Select --elevators when using one PPO checkpoint with --all.")
-
-    counts = (next(iter(configs)),) if args.agent else tuple(configs)
+    counts = (ELEVATOR_COUNTS[0],) if args.agent else ELEVATOR_COUNTS
     if args.elevators is not None:
         counts = (args.elevators,)
-    training_run = None
-    source_run = None
-    checkpoints_by_count = {}
-    if peak_traffic:
+
+    if args.all:
+        patterns = (args.traffic,) if args.traffic else EVAL_PATTERNS
+        if args.mixed_run is not None:
+            # Evaluation only: reuse an existing Mixed run, no training.
+            required_agents = ["DQN"] if args.ppo_checkpoint is not None else ["DQN", "PPO"]
+            try:
+                source_run, checkpoints_by_count = find_mixed_run(counts, required_agents, args.mixed_run)
+            except FileNotFoundError as error:
+                parser.error(str(error))
+            print(f"Skipping training. Evaluating saved Mixed checkpoints from {source_run}", flush=True)
+        else:
+            checkpoint_dir = PROJECT_DIR / "checkpoints"
+            checkpoint_dir.mkdir(parents=True, exist_ok=True)
+            training_run = Path(mkdtemp(prefix="mixed-", dir=checkpoint_dir))
+            checkpoints_by_count = {
+                count: train_on_mixed(count, training_run, train_ppo=args.ppo_checkpoint is None)
+                for count in counts
+            }
+            source_run = training_run
+            print(f"\nEvaluating Mixed-trained checkpoints from {source_run}", flush=True)
+    else:
+        patterns = (args.traffic or "interfloor",)
         required_agents = []
         if args.agent in (None, "DQN"):
             required_agents.append("DQN")
-        if (args.all or args.agent == "PPO") and args.ppo_checkpoint is None:
+        if args.agent == "PPO" and args.ppo_checkpoint is None:
             required_agents.append("PPO")
+        source_run, checkpoints_by_count = None, {}
         if required_agents:
             try:
-                source_run, checkpoints_by_count = find_interfloor_run(
-                    counts, required_agents, args.interfloor_run,
-                )
+                source_run, checkpoints_by_count = find_mixed_run(counts, required_agents, args.mixed_run)
             except FileNotFoundError as error:
                 parser.error(str(error))
-            print(f"Evaluating saved Interfloor checkpoints from {source_run}", flush=True)
-    elif args.all:
-        checkpoint_dir = PROJECT_DIR / "checkpoints"
-        checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        training_run = Path(mkdtemp(prefix=f"{args.traffic}-", dir=checkpoint_dir))
-    evaluate_traffic(args, counts, training_run=training_run, source_run=source_run,
-                     checkpoints_by_count=checkpoints_by_count)
+            print(f"Evaluating saved Mixed checkpoints from {source_run}", flush=True)
 
-    if all_traffic_patterns:
-        required_agents = ["DQN"] if args.ppo_checkpoint is not None else ["DQN", "PPO"]
-        try:
-            source_run, checkpoints_by_count = find_interfloor_run(counts, required_agents, training_run)
-        except FileNotFoundError as error:
-            parser.error(str(error))
-        print(f"Reusing Interfloor checkpoints from {source_run} for Uppeak and Downpeak", flush=True)
-        for pattern in PEAK_TRAFFIC:
-            peak_args = copy(args)
-            peak_args.traffic = pattern
-            evaluate_traffic(peak_args, counts, source_run=source_run,
-                             checkpoints_by_count=checkpoints_by_count)
+    for pattern in patterns:
+        evaluate_traffic(args, pattern, counts, source_run=source_run,
+                         checkpoints_by_count=checkpoints_by_count)
 
 
-def evaluate_traffic(args, counts, *, checkpoints_by_count, training_run=None, source_run=None):
-    configs = TRAFFIC_CONFIGS[args.traffic]
+def evaluate_traffic(args, pattern, counts, *, checkpoints_by_count, source_run=None):
+    configs = EVAL_CONFIGS[pattern]
     results_by_count = {}
     for count in counts:
-        print(f"\nEvaluating the {count}-elevator building with {args.traffic} traffic", flush=True)
+        print(f"\nEvaluating the {count}-elevator building with {pattern} traffic", flush=True)
         results_by_count[count] = evaluate_config(
-            configs[count], args, training_run, checkpoints_by_count.get(count),
+            configs[count], pattern, args, checkpoints_by_count.get(count),
         )
     if args.all and len(results_by_count) > 1:
-        if source_run is not None:
-            plot_dir = PROJECT_DIR / "plots" / source_run.name / args.traffic
-        else:
-            plot_dir = PROJECT_DIR / "plots" / training_run.name
-        plot_fleet_comparison(results_by_count, args.traffic,
+        plot_dir = PROJECT_DIR / "plots" / source_run.name / pattern
+        plot_fleet_comparison(results_by_count, pattern,
                               plot_dir / "agent_comparison_by_elevator_count.png")
 
 
-def evaluate_config(config, args, training_run=None, transfer_checkpoints=None):
+def evaluate_config(config, pattern, args, checkpoints=None):
     agents = {
         agent: {} for agent in ("random", "nearest_car", "collective_control")
         if args.agent in (None, agent)
     }
-    evaluation_seed = 42
-    peak_traffic = args.traffic in PEAK_TRAFFIC
-    if peak_traffic:
-        evaluation_seed = BENCHMARK_EVALUATION_SEED
-        if args.agent in (None, "DQN"):
-            agents["DQN"] = {"dqn_checkpoint": transfer_checkpoints["DQN"]}
-    elif training_run is not None:
-        from project.agents.dqn import train_dqn
-
-        config_stem = Path(config).stem
-        dqn_checkpoint = training_run / f"dqn_{config_stem}_standard_masked.pth"
-        print(f"Training DQN on {config} for {TRAINING_EPISODES} episodes", flush=True)
-        train_dqn.train(PROJECT_DIR / "config" / config, TRAINING_EPISODES,
-                        episode_steps=TRAINING_EPISODE_STEPS,
-                        checkpoint_path=dqn_checkpoint,
-                        plots_dir=PROJECT_DIR / "plots" / training_run.name / config_stem)
-        agents["DQN"] = {"dqn_checkpoint": dqn_checkpoint}
-        evaluation_seed = max(BENCHMARK_EVALUATION_SEED, train_dqn.SEED + TRAINING_EPISODES)
-    elif args.agent in (None, "DQN"):
-        checkpoint_dir = PROJECT_DIR / "checkpoints"
-        checkpoint_stem = f"dqn_{Path(config).stem}"
-        configured_checkpoint = checkpoint_dir / f"{checkpoint_stem}_standard_masked.pth"
-        if not configured_checkpoint.is_file():
-            configured_checkpoint = checkpoint_dir / f"{checkpoint_stem}.pth"
-        dqn_checkpoint = configured_checkpoint
-        observed_elevators = None
-        if config == CONFIGS[3] and not dqn_checkpoint.is_file():
-            dqn_checkpoint = checkpoint_dir / "dqn_elevator.pth"
-        elif not dqn_checkpoint.is_file():
-            transfer_stem = f"dqn_{Path(CONFIGS[3]).stem}"
-            dqn_checkpoint = checkpoint_dir / f"{transfer_stem}_standard_masked.pth"
-            if not dqn_checkpoint.is_file():
-                dqn_checkpoint = checkpoint_dir / f"{transfer_stem}.pth"
-            if dqn_checkpoint.is_file():
-                observed_elevators = 3
-                print("Reusing the 3-elevator DQN weights. Each car observes itself and its two nearest peers.")
-        if dqn_checkpoint.is_file():
-            agents["DQN"] = {
-                "dqn_checkpoint": dqn_checkpoint.name,
-                "dqn_observed_elevators": observed_elevators,
-            }
-        else:
-            print("Skipping DQN evaluation because no compatible or 3-elevator checkpoint was found.")
-
+    if args.agent in (None, "DQN"):
+        agents["DQN"] = {"dqn_checkpoint": checkpoints["DQN"]}
     if args.agent == "PPO" or args.all:
-        ppo_checkpoint = args.ppo_checkpoint
-        if peak_traffic and ppo_checkpoint is None:
-            ppo_checkpoint = transfer_checkpoints["PPO"]
+        ppo_checkpoint = args.ppo_checkpoint or checkpoints["PPO"]
         agents["PPO"] = {"ppo_checkpoint": ppo_checkpoint}
-        if ppo_checkpoint is None:
-            agents["PPO"]["ppo_train_episode_steps"] = TRAINING_EPISODE_STEPS
-            if args.ppo_train_decisions is None:
-                agents["PPO"]["ppo_train_episodes"] = TRAINING_EPISODES
-            else:
-                agents["PPO"]["ppo_train_decisions"] = args.ppo_train_decisions
-            if training_run is not None:
-                agents["PPO"]["ppo_output_checkpoint"] = training_run / f"ppo_{Path(config).stem}.pt"
 
     results = {}
     traces = {}
     record_video = args.all and not args.no_video
     frame_stride = 5
     for agent, options in agents.items():
-        message = (
-            "Training and evaluating PPO"
-            if agent == "PPO" and options["ppo_checkpoint"] is None else f"Evaluating {agent}"
-        )
-        print(message, flush=True)
+        print(f"Evaluating {agent}", flush=True)
         frames = [] if record_video else None
-        try:
-            results[agent] = test_agents(
-                agent, config, num_test_episodes=EVALUATION_EPISODES, num_episode_steps=EVALUATION_EPISODE_STEPS,
-                print_elevator_status=args.verbose, render=args.render,
-                evaluation_seed=evaluation_seed, video_frames=frames, frame_stride=frame_stride,
-                include_training_plots=not peak_traffic, **options,
-            )
-            if frames:
-                traces[agent] = frames
-        except DQNCheckpointMismatch as error:
-            if peak_traffic:
-                raise
-            print(f"Skipping DQN evaluation with {options['dqn_checkpoint']}. {error}")
-            print(f"Train DQN with 'python3 -m project.agents.dqn.train_dqn --config {config}'.")
+        results[agent] = test_agents(
+            agent, config, num_test_episodes=EVALUATION_EPISODES,
+            num_episode_steps=EVAL_EPISODE_STEPS,
+            print_elevator_status=args.verbose, render=args.render,
+            evaluation_seed=BENCHMARK_EVALUATION_SEED, video_frames=frames,
+            frame_stride=frame_stride, include_training_plots=False, **options,
+        )
+        if frames:
+            traces[agent] = frames
     if args.agent is None:
         compare_agents(results, config)
     if traces:
