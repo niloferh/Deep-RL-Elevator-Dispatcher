@@ -14,7 +14,7 @@ inputFile = os.path.join(directory, "mansion_flow.npy")
 
 # define constants for passenger flow generation
 numFloors = 10
-numIntervals = 288      # 288, 5-minute intervals in 24-hours
+mixedIntervals = 288      # 288, 5-minute intervals in 24-hours
 intervalDuration = 300  # seconds = 5 mins
 
 # expected arrivals per 5-minute interval - from literature (Barney's Elevator Traffic Handbook)
@@ -32,10 +32,10 @@ originalFlow = np.load(inputFile)
 
 expectedColumns = 2 + numFloors * (numFloors + 1)
 
-assert originalFlow.shape == (numIntervals, expectedColumns), (f"Unexpected input shape: {originalFlow.shape}")
+assert originalFlow.shape == (mixedIntervals, expectedColumns), (f"Unexpected input shape: {originalFlow.shape}")
 
 # reshape passenger data into: [interval, origin floor, arrival + destination probabilities]
-passengerData = originalFlow[:, 2:].reshape(numIntervals, numFloors, numFloors + 1)
+passengerData = originalFlow[:, 2:].reshape(mixedIntervals, numFloors, numFloors + 1)
 
 
 # DEFINE FUNCTIONS FOR PASSENGER FLOW GENERATION
@@ -166,7 +166,8 @@ def validate_flow(data, name):
     Validate passenger arrivals and destination probabilities.
     '''
 
-    assert data.shape == (numIntervals, numFloors, numFloors + 1)
+    #assert data.shape == (numIntervals, numFloors, numFloors + 1)
+    assert data.shape[1:] == (numFloors, numFloors + 1)
 
     # arrivals must be nonnegative
     assert np.all(data[:, :, 0] >= 0.0)
@@ -216,9 +217,9 @@ def save_flow(data, filename):
     metadata columns.
     '''
 
-    outputFlow = originalFlow.copy()
+    outputFlow = originalFlow[:data.shape[0]].copy()
 
-    outputFlow[:, 2:] = data.reshape(numIntervals, -1)
+    outputFlow[:, 2:] = data.reshape(data.shape[0], -1)
 
     outputPath = os.path.join(directory, filename)
 
@@ -230,7 +231,7 @@ def save_flow(data, filename):
 # GENERATE UPPEAK PASSENGER FLOW
 upPeakData = initialize_flow()
 
-for interval in range(numIntervals):
+for interval in range(mixedIntervals):
 
     profileIndex = interval % 12
 
@@ -243,7 +244,7 @@ save_flow(upPeakData, "uppeak_flow.npy")
 # GENERATE DOWNPEAK PASSENGER FLOW
 downPeakData = initialize_flow()
 
-for interval in range(numIntervals):
+for interval in range(mixedIntervals):
 
     profileIndex = interval % 12
 
@@ -256,7 +257,7 @@ save_flow(downPeakData, "downpeak_flow.npy")
 # GENERATE INTERFLOOR PASSENGER FLOW
 interfloorData = initialize_flow()
 
-for interval in range(numIntervals):
+for interval in range(mixedIntervals):
 
     profileIndex = interval % 12
 
@@ -266,9 +267,15 @@ validate_interfloor(interfloorData)
 save_flow(interfloorData, "interfloor_flow.npy")
 
 # GENERATE MIXED WORKDAY PASSENGER FLOW - 10 HOURS (INSTEAD OF 24)
-mixedData = initialize_flow()
-
 mixedIntervals = 120  # 120, 5-minute intervals in 10 hours
+
+mixedData = np.zeros((mixedIntervals, numFloors, numFloors + 1))
+
+# initialize destination probabilities
+for floor in range(numFloors):
+    for destination in range(numFloors):
+        if destination != floor:
+            mixedData[:, floor, destination + 1] = 1 / (numFloors - 1)
 
 for interval in range(mixedIntervals):
 
