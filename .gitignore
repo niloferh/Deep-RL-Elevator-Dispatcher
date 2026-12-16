@@ -20,8 +20,8 @@ animation_buffer/
 image_buffer/
 
 # Generated benchmark results
-project/results/
-project/plots/
+#project/results/
+#project/plots/
 project/videos/
-project/checkpoints/
+#project/checkpoints/
 outputs/
