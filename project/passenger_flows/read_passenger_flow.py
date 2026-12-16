@@ -1,6 +1,10 @@
+###
+### PURPOSE: Read passenger-flow data from .npy files and save as .csv files for easier viewing.
+###
+
 import numpy as np
  
-traffic_patterns = ["mansion", "interfloor", "uppeak", "downpeak"]#, "workday"]
+traffic_patterns = ["mansion", "interfloor", "uppeak", "downpeak", "mixed"]
 
 # iterate through the different traffic patterns and process each one
 for traffic in traffic_patterns:
