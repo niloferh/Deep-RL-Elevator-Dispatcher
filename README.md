@@ -59,11 +59,14 @@ python main.py --all --no-video
 
 Each CSV has one row per episode. It records reward, energy use, passenger time, and how many passengers were generated, delivered, or abandoned. LiftSim's `total_waiting_time` includes time spent waiting on a floor and riding in a car. [Episode results](project/results)
 
-In the four-elevator Uppeak runs, PPO had lower total passenger time and used more energy than Nearest Car. The table shows the ten-episode averages.
+The table shows the mean per episode across ten Uppeak runs with four elevators. PPO had the lowest total passenger time and used the most energy.
 
 | Agent | Total passenger time (passenger-seconds) | Energy (simulator units) |
 | --- | ---: | ---: |
-| [Nearest Car](project/results/nearest_car/config_4_elevators_uppeak) | 34,990 | 7.63 million |
-| [PPO](project/results/PPO/config_4_elevators_uppeak) | 30,409 | 9.13 million |
+| [Random](project/results/random/config_4_elevators_uppeak) | 65,830 | 5,853,215 |
+| [Nearest Car](project/results/nearest_car/config_4_elevators_uppeak) | 34,990 | 7,628,720 |
+| [Collective Control](project/results/collective_control/config_4_elevators_uppeak) | 35,553 | 7,335,932 |
+| [DQN](project/results/DQN/config_4_elevators_uppeak) | 35,564 | 7,339,675 |
+| [PPO](project/results/PPO/config_4_elevators_uppeak) | 30,409 | 9,126,113 |
 
 The repository also includes [agent implementations](project/agents), [trained weights](project/checkpoints/interfloor-z89vuq9w), [comparison plots](project/plots/interfloor-8wh0hzw5), and [simulation videos](project/videos).
