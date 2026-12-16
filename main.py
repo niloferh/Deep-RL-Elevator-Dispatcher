@@ -79,30 +79,36 @@ def main():
     mode.add_argument("--all", action="store_true",
                       help="Compare all agents on Interfloor, Uppeak, and Downpeak. "
                            "Train on Interfloor and reuse those checkpoints for both peak patterns.")
+    parser.add_argument("--eval-only", action="store_true",
+                        help="Use saved Interfloor checkpoints and skip training. Defaults to the full benchmark.")
     parser.add_argument("--traffic", choices=TRAFFIC_CONFIGS,
                         help="Run a single traffic pattern. Interfloor, Uppeak, and Downpeak use "
-                             "4, 6, or 8 elevators. Uniform uses 3, 5, or 8 and is the default without --all.")
+                             "4, 6, or 8 elevators. Uniform uses 3, 5, or 8 and is the default "
+                             "without --all or --eval-only.")
     parser.add_argument("--elevators", type=int,
                         help="Select one building size for the chosen traffic pattern.")
     parser.add_argument("--ppo-checkpoint", type=Path, help="Use saved PPO weights for evaluation.")
     parser.add_argument("--interfloor-run", type=Path,
-                        help="Interfloor checkpoint folder name or path for Uppeak and Downpeak evaluations. "
+                        help="Interfloor checkpoint folder name or path for --eval-only or peak traffic. "
                              "Defaults to the newest run with all required checkpoints.")
     parser.add_argument("--ppo-train-decisions", type=int,
                         help=f"Use a decision budget for a standalone PPO run instead of {TRAINING_EPISODES} episodes.")
     args = parser.parse_args()
+    if args.eval_only and args.agent is None and args.ppo_checkpoint is None:
+        args.all = True
     all_traffic_patterns = args.all and args.traffic is None
-    args.traffic = args.traffic or ("interfloor" if args.all else "uniform")
+    args.traffic = args.traffic or ("interfloor" if args.all or args.eval_only else "uniform")
     peak_traffic = args.traffic in PEAK_TRAFFIC
-    if args.interfloor_run is not None and not peak_traffic:
-        parser.error("--interfloor-run selects checkpoints for Uppeak or Downpeak evaluation.")
+    use_saved_run = args.eval_only or peak_traffic
+    if args.interfloor_run is not None and not use_saved_run:
+        parser.error("--interfloor-run requires --eval-only, Uppeak, or Downpeak.")
     configs = TRAFFIC_CONFIGS[args.traffic]
     if args.elevators is not None and args.elevators not in configs:
         sizes = ", ".join(str(count) for count in configs)
         parser.error(f"--elevators must be one of {sizes} for {args.traffic} traffic.")
     if args.ppo_train_decisions is not None:
-        if peak_traffic:
-            parser.error("Uppeak and Downpeak are evaluation-only.")
+        if use_saved_run:
+            parser.error("--ppo-train-decisions cannot be used for evaluation-only runs.")
         if args.ppo_train_decisions < 1:
             parser.error("--ppo-train-decisions must be positive.")
         if args.all:
@@ -127,13 +133,15 @@ def main():
     training_run = None
     source_run = None
     checkpoints_by_count = {}
-    if peak_traffic:
+    if use_saved_run:
         required_agents = []
         if args.agent in (None, "DQN"):
             required_agents.append("DQN")
         if (args.all or args.agent == "PPO") and args.ppo_checkpoint is None:
             required_agents.append("PPO")
         if required_agents:
+            if not all(count in TRAFFIC_CONFIGS["interfloor"] for count in counts):
+                parser.error("Saved Interfloor models support Uniform traffic with --elevators 8.")
             try:
                 source_run, checkpoints_by_count = find_interfloor_run(
                     counts, required_agents, args.interfloor_run,
@@ -149,11 +157,12 @@ def main():
                      checkpoints_by_count=checkpoints_by_count)
 
     if all_traffic_patterns:
-        required_agents = ["DQN"] if args.ppo_checkpoint is not None else ["DQN", "PPO"]
-        try:
-            source_run, checkpoints_by_count = find_interfloor_run(counts, required_agents, training_run)
-        except FileNotFoundError as error:
-            parser.error(str(error))
+        if training_run is not None:
+            required_agents = ["DQN"] if args.ppo_checkpoint is not None else ["DQN", "PPO"]
+            try:
+                source_run, checkpoints_by_count = find_interfloor_run(counts, required_agents, training_run)
+            except FileNotFoundError as error:
+                parser.error(str(error))
         print(f"Reusing Interfloor checkpoints from {source_run} for Uppeak and Downpeak", flush=True)
         for pattern in PEAK_TRAFFIC:
             peak_args = copy(args)
@@ -185,8 +194,8 @@ def evaluate_config(config, args, training_run=None, transfer_checkpoints=None):
         if args.agent in (None, agent)
     }
     evaluation_seed = 42
-    peak_traffic = args.traffic in PEAK_TRAFFIC
-    if peak_traffic:
+    use_saved_run = args.eval_only or args.traffic in PEAK_TRAFFIC
+    if use_saved_run:
         evaluation_seed = BENCHMARK_EVALUATION_SEED
         if args.agent in (None, "DQN"):
             agents["DQN"] = {"dqn_checkpoint": transfer_checkpoints["DQN"]}
@@ -230,7 +239,7 @@ def evaluate_config(config, args, training_run=None, transfer_checkpoints=None):
 
     if args.agent == "PPO" or args.all:
         ppo_checkpoint = args.ppo_checkpoint
-        if peak_traffic and ppo_checkpoint is None:
+        if use_saved_run and ppo_checkpoint is None:
             ppo_checkpoint = transfer_checkpoints["PPO"]
         agents["PPO"] = {"ppo_checkpoint": ppo_checkpoint}
         if ppo_checkpoint is None:
@@ -257,12 +266,12 @@ def evaluate_config(config, args, training_run=None, transfer_checkpoints=None):
                 agent, config, num_test_episodes=EVALUATION_EPISODES, num_episode_steps=EPISODE_STEPS,
                 print_elevator_status=args.verbose, render=args.render,
                 evaluation_seed=evaluation_seed, video_frames=frames, frame_stride=frame_stride,
-                include_training_plots=not peak_traffic, **options,
+                include_training_plots=not use_saved_run, **options,
             )
             if frames:
                 traces[agent] = frames
         except DQNCheckpointMismatch as error:
-            if peak_traffic:
+            if use_saved_run:
                 raise
             print(f"Skipping DQN evaluation with {options['dqn_checkpoint']}. {error}")
             print(f"Train DQN with 'python3 -m project.agents.dqn.train_dqn --config {config}'.")
