@@ -266,8 +266,9 @@ for interval in range(mixedIntervals):
 validate_interfloor(interfloorData)
 save_flow(interfloorData, "interfloor_flow.npy")
 
-# GENERATE MIXED WORKDAY PASSENGER FLOW - 10 HOURS (INSTEAD OF 24)
-mixedIntervals = 120  # 120, 5-minute intervals in 10 hours
+
+# GENERATE MIXED WORKDAY PASSENGER FLOW - 3 HOURS
+mixedIntervals = 36  # 36, 5-minute intervals in 3 hours
 
 mixedData = np.zeros((mixedIntervals, numFloors, numFloors + 1))
 
@@ -283,28 +284,64 @@ for interval in range(mixedIntervals):
     hour = (interval * 5) // 60
     profileIndex = interval % 12
 
-    # morning uppeak: 08:00-10:00
-    if 0 <= hour < 2:
-
+    # first hour: uppeak (08:00-09:00)
+    if hour == 0:
         assign_uppeak(mixedData, interval, uppeakArrivals[profileIndex])
 
-    # daytime interfloor: 10:00-16:00
-    elif 2 <= hour < 8:
+    # second hour: interfloor (09:00-10:00)
+    elif hour == 1:
+        assign_interfloor(mixedData, interval, interfloorUpArrivals[profileIndex], interfloorDownArrivals[profileIndex])
 
-        assign_interfloor(
-            mixedData,
-            interval,
-            interfloorUpArrivals[profileIndex],
-            interfloorDownArrivals[profileIndex]
-        )
-
-    # evening downpeak: 16:00-18:00
-    elif 8 <= hour < 10:
-
+    # third hour: downpeak (10:00-11:00)
+    elif hour == 2:
         assign_downpeak(mixedData, interval, downpeakArrivals[profileIndex])
 
 validate_flow(mixedData, "mixed")
 save_flow(mixedData, "mixed_flow.npy")
 
-
 print("Passenger-flow generation complete.")
+
+
+# # GENERATE MIXED WORKDAY PASSENGER FLOW - 10 HOURS (INSTEAD OF 24)
+# mixedIntervals = 120  # 120, 5-minute intervals in 10 hours
+
+# mixedData = np.zeros((mixedIntervals, numFloors, numFloors + 1))
+
+# # initialize destination probabilities
+# for floor in range(numFloors):
+#     for destination in range(numFloors):
+#         if destination != floor:
+#             mixedData[:, floor, destination + 1] = 1 / (numFloors - 1)
+
+# for interval in range(mixedIntervals):
+
+#     # determine current hour and five-minute profile index
+#     hour = (interval * 5) // 60
+#     profileIndex = interval % 12
+
+#     # morning uppeak: 08:00-10:00
+#     if 0 <= hour < 2:
+
+#         assign_uppeak(mixedData, interval, uppeakArrivals[profileIndex])
+
+#     # daytime interfloor: 10:00-16:00
+#     elif 2 <= hour < 8:
+
+#         assign_interfloor(
+#             mixedData,
+#             interval,
+#             interfloorUpArrivals[profileIndex],
+#             interfloorDownArrivals[profileIndex]
+#         )
+
+#     # evening downpeak: 16:00-18:00
+#     elif 8 <= hour < 10:
+
+#         assign_downpeak(mixedData, interval, downpeakArrivals[profileIndex])
+
+# validate_flow(mixedData, "mixed")
+# save_flow(mixedData, "mixed_flow.npy")
+
+
+
+# print("Passenger-flow generation complete.")

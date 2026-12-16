@@ -16,7 +16,7 @@ from project.tests.test_agents import test_agents
 # define input parameters in one place
 num_test_episodes = 1
 #num_episode_steps = 7200    # corresponds to 1 hour of simulation time with 0.5s time step
-num_episode_steps = 72000   # corresponds to 10 hours of simulation time with 0.5s time step
+num_episode_steps = 21600   # corresponds to 3 hours of simulation time with 0.5s time step
 print_elevator_status = False
 render_animation = True
 
