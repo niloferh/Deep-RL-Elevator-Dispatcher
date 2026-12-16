@@ -15,6 +15,11 @@ from project.agents.ppo_agent import PPOAgent
 from project.agents.random_agent import RandomAgent
 from project.simulation_video import POLICY_LABELS
 
+from PIL import Image
+# Compatibility fix for Pyglet 1.5.0 and newer Pillow versions
+if not hasattr(Image, "fromstring"):
+    Image.fromstring = Image.frombytes
+
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 
