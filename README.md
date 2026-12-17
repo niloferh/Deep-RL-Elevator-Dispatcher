@@ -1,6 +1,6 @@
 # Deep RL Elevator Dispatcher
 
-For our ECE 1508 project, we used MetaGym's LiftSim to test which elevator to send when a passenger calls. We compared two reinforcement learning agents (DQN and PPO) with three baselines (Random, Nearest Car, and Collective Control) in a ten-floor building.
+For our ECE1508 project, we used MetaGym's [LiftSim](metagym/liftsim) to test which elevator to send when a passenger calls. We compared two reinforcement learning agents (DQN and PPO) with three baselines (Random, Nearest Car, and Collective Control) in a ten-floor building.
 
 ## Setup
 
