@@ -59,7 +59,7 @@ python main.py --all --no-video
 
 Each CSV has one row per episode. It records reward, energy use, passenger time, and how many passengers were generated, delivered, or abandoned. LiftSim's `total_waiting_time` includes time spent waiting on a floor and riding in a car. [Episode results](project/results)
 
-The table shows the mean per episode across ten Uppeak runs with four elevators. PPO had the lowest total passenger time and used the most energy.
+The example table shows the evaluation mean episode across ten episodes with four elevators and uppeak passenger traffic. 
 
 | Agent | Total passenger time (passenger-seconds) | Energy (simulator units) |
 | --- | ---: | ---: |
